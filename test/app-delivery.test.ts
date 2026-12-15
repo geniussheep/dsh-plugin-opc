@@ -12,7 +12,9 @@ import { fileURLToPath } from 'node:url'
 import { zipSync, strToU8 } from 'fflate'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
-import SessionStore, { type Session, type SessionId } from '@deepseek-ai/dsh-session'
+import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { type Session } from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionTitleService from '@deepseek-ai/dsh-session-title'
 import { AppDelivery, AppRequestError, fingerprint, worker, type AppDocument } from '../src/host/app-delivery.ts'
@@ -2034,6 +2036,7 @@ test('attachAppAgent keeps the same session for deployment preparation and post-
 
     const createdSessions: string[] = []
     const titleContext = new Context()
+    await titleContext.plugin(MemorySessionDataService)
     await titleContext.plugin(SessionStore)
     await titleContext.plugin(SessionProjectionRegistry)
     await titleContext.plugin(AgentRegistry)
@@ -2057,11 +2060,13 @@ test('attachAppAgent keeps the same session for deployment preparation and post-
         },
         create: async ({ sessionId, setup }: { sessionId: string; setup: (agent: unknown) => void }) => {
           createdSessions.push(sessionId)
-          liveSession = titleContext.sessions.create(sessionId as SessionId)
+          liveSession = await createLiveSession(titleContext, { id: sessionId as SessionId })
           const agent = {
             session: liveSession,
-            tools: { restrict: () => {}, register: (_tool: unknown, options?: { when: (context: { signal: AbortSignal }) => boolean | Promise<boolean> }) => {
-              toolConditions.push(options?.when ?? (() => true))
+            tools: { restrict: () => {}, register: (_tool: unknown, options?: { when?: (context: { signal: AbortSignal }) => boolean | Promise<boolean> }) => {
+              let active = true
+              toolConditions.push(options?.when ?? (() => active))
+              return () => { active = false }
             } },
             systemPrompt: { section: ({ text }: { text: string | (() => string) }) => {
               getDeliveryInstructions = typeof text === 'string' ? () => text : text

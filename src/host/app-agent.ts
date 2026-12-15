@@ -112,6 +112,7 @@ interface AnalysisSession {
   round?: AnalysisRound
   context: string
   registerRound?: (round: AnalysisRound) => void
+  clearRound?: () => void
   followupPrompt?: string
 }
 
@@ -298,6 +299,7 @@ export function attachAppAgent(ctx: Context, delivery: AppDelivery) {
         sessionBindings.delete(child)
         live.handle = undefined
         live.registerRound = undefined
+        live.clearRound = undefined
         for (const dispose of disposers.reverse()) dispose()
       },
     }
@@ -322,16 +324,21 @@ export function attachAppAgent(ctx: Context, delivery: AppDelivery) {
     }
     disposers.push(child.systemPrompt.section({ name: 'opc-delivery', order: 1,
       text: () => live.followupPrompt ?? (live.round?.assessment ? assessmentPrompt : deliveryPrompt), complete: true, interpolate: false }))
-    const registered = new Set<string>()
+    const roundDisposers: (() => void)[] = []
+    const clearRound = () => {
+      for (const dispose of roundDisposers.splice(0)) dispose()
+    }
+    disposers.push(clearRound)
+    live.clearRound = clearRound
     live.registerRound = round => {
+      clearRound()
       for (const [name, tool] of round.tools) {
-        if (registered.has(name)) continue
-        disposers.push(child.tools.register({ ...tool, execute: (...args) => {
+        const dispose = child.tools.register({ ...tool, execute: (...args) => {
           const current = live.round?.tools.get(name)
           if (!current) throw new Error('请先继续当前应用准备')
           return current.execute(...args)
-        } }, { when: () => Boolean(live.round?.tools.has(name)) }))
-        registered.add(name)
+        } })
+        if (typeof dispose === 'function') roundDisposers.push(dispose)
       }
     }
     if (live.round) live.registerRound(live.round)
@@ -879,7 +886,10 @@ export function attachAppAgent(ctx: Context, delivery: AppDelivery) {
         analysis.agent.model?.select(fallbackAgentOptions)
       }
     } catch (error) {
-      if (live.round === round) live.round = undefined
+      if (live.round === round) {
+        live.round = undefined
+        live.clearRound?.()
+      }
       if (!live.handle) sessions.delete(job.id)
       sessionReady.resolve(false)
       throw error
@@ -1125,7 +1135,10 @@ export function attachAppAgent(ctx: Context, delivery: AppDelivery) {
       clearTimeout(deadline)
       stopObserving()
       abort.removeEventListener('abort', onAbort)
-      if (live.round === round) live.round = undefined
+      if (live.round === round) {
+        live.round = undefined
+        live.clearRound?.()
+      }
       if (job.keepCurrentSession) {
         sessions.delete(job.id)
         await analysis.dispose()
