@@ -21,6 +21,7 @@ import { bindDshLocaleRuntime, getActiveClientLocale, LocaleProvider, translate,
 import { parseWorkopcKnowledgeLink } from '../knowledge-link.ts'
 import { modules, readWorkbenchKnowledgeTarget, readWorkbenchPage, workbenchKind, type ModuleKind } from './Workbench.tsx'
 import { getWorkbenchName, setWorkbenchName, subscribeWorkbenchName, useWorkbenchName } from './workbench-name.ts'
+import { createWatchState } from './watch-state.ts'
 
 function WorkbenchTabTitle() {
   const title = useWorkbenchName()
@@ -129,7 +130,7 @@ function registerPanels(ctx: Context): void {
     appSaveDownload: (...args) => unwrap(wire.appSaveDownload(...args)),
     appClearLocalCache: () => unwrap(wire.appClearLocalCache!()),
     state: () => unwrap(wire.state()),
-    watchState: signal => wire.watchState(signal),
+    watchState: createWatchState(ctx.remote, signal => wire.watchState(signal)),
     startLogin: () => unwrap(wire.startLogin()),
     cancelLogin: () => unwrap(wire.cancelLogin()),
     logout: () => unwrap(wire.logout()),
