@@ -217,7 +217,7 @@ export function registerTools(ctx: Context, core: OpcCore): void {
         .filter(svc => typeof svc.service_id === 'string' && typeof svc.tenant_id === 'string' && captured.context.spaces.includes(svc.tenant_id))
         .filter(svc => {
           if (!q) return true
-          const text = [svc.name, svc.description, svc.service_id].filter((v): v is string => typeof v === 'string').join(' ').toLowerCase()
+          const text = [svc.name, svc.description, svc.usage_instructions, svc.service_id].filter((v): v is string => typeof v === 'string').join(' ').toLowerCase()
           return text.includes(q)
         })
         .map(svc => ({
@@ -225,6 +225,7 @@ export function registerTools(ctx: Context, core: OpcCore): void {
           tenant_id: svc.tenant_id,
           name: svc.name,
           description: svc.description,
+          usage_instructions: svc.usage_instructions,
           tool_count: Array.isArray(svc.tools) ? svc.tools.length : 0,
         }))
       return JSON.stringify({ services })
@@ -247,7 +248,7 @@ export function registerTools(ctx: Context, core: OpcCore): void {
             return false
           })
         : allTools
-      return JSON.stringify({ service_id: serviceId, tenant_id: tenantId, name: service?.name, total_tools: allTools.length, tools })
+      return JSON.stringify({ service_id: serviceId, tenant_id: tenantId, name: service?.name, description: service?.description, usage_instructions: service?.usage_instructions, total_tools: allTools.length, tools })
     },
   })))
   ctx.effect(() => ctx.tools.register(defineTool({
