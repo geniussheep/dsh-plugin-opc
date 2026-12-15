@@ -387,7 +387,7 @@ test('MCP list_services, name matching, multi-MCP tool_name routing, list_tools 
     if (path.endsWith('/refresh')) return Response.json({ access_token: 'access', refresh_token: 'new', expires_in: 900, subject: 'alice', spaces: ['a', 'b'], tenant: 'a' })
     if (path.endsWith('/session')) return Response.json({ spaces: ['a', 'b'] })
     if (path.endsWith('/services')) return Response.json({ data: { services: [
-      { service_id: feishuId, name: '飞书项目 MCP', description: '项目管理', tenant_id: 'b', tools: [{ name: 'feishu_mql', input_schema: { type: 'object' } }, { name: 'shared_ping', input_schema: { type: 'object' } }, { name: 'write', input_schema: { type: 'object' } }] },
+      { service_id: feishuId, name: '飞书项目 MCP', description: '项目管理', usage_instructions: '先查空间再按 MQL 查询工作项', tenant_id: 'b', tools: [{ name: 'feishu_mql', input_schema: { type: 'object' } }, { name: 'shared_ping', input_schema: { type: 'object' } }, { name: 'write', input_schema: { type: 'object' } }] },
       { service_id: holoId, name: 'Hologres 数仓', description: '数仓查询', tenant_id: 'a', tools: [{ name: 'hologres_sql', input_schema: { type: 'object' } }, { name: 'shared_ping', input_schema: { type: 'object' } }] },
       { service_id: holo2Id, name: 'Hologres 备份仓', description: '备份查询', tenant_id: 'b', tools: [{ name: 'hologres_backup_sql', input_schema: { type: 'object' } }] },
     ] } })
@@ -431,7 +431,12 @@ test('MCP list_services, name matching, multi-MCP tool_name routing, list_tools 
     const allServices = JSON.parse(String(await listServices.execute({}, exec)))
     assert.equal(allServices.services.length, 3)
     assert.equal(allServices.services[0].tool_count, 3)
+    assert.equal(allServices.services[0].usage_instructions, '先查空间再按 MQL 查询工作项')
     assert.equal(allServices.services[0].tools, undefined)
+
+    const filteredByUsage = JSON.parse(String(await listServices.execute({ query: 'MQL' }, exec)))
+    assert.equal(filteredByUsage.services.length, 1)
+    assert.equal(filteredByUsage.services[0].service_id, feishuId)
 
     const filteredServices = JSON.parse(String(await listServices.execute({ query: '飞书' }, exec)))
     assert.equal(filteredServices.services.length, 1)
@@ -441,6 +446,8 @@ test('MCP list_services, name matching, multi-MCP tool_name routing, list_tools 
     const catalog = tools.get('opc_mcp_list_tools')!
 
     const filteredTools = JSON.parse(String(await catalog.execute({ service_id: '飞书项目 MCP', query: 'write' }, exec)))
+    assert.equal(filteredTools.description, '项目管理')
+    assert.equal(filteredTools.usage_instructions, '先查空间再按 MQL 查询工作项')
     assert.equal(filteredTools.total_tools, 3)
     assert.equal(filteredTools.tools.length, 1)
     assert.equal(filteredTools.tools[0].name, 'write')

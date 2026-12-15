@@ -29,7 +29,8 @@ test('EnterprisePromptCache renders concise enterprise capabilities without tool
     tenant_id: 'a',
     tenant_name: '技术中心',
     name: `服务${idx}`,
-    description: `描述${idx}`,
+    description: idx === 1 ? '' : `描述${idx}`,
+    usage_instructions: idx === 1 ? '用途说明1：先查空间再查工作项' : undefined,
     tools: [{ name: `tool_${idx}`, input_schema: { type: 'object', properties: { secretSchemaMarker: { type: 'string' } } } }],
   }))
   const manyKbs = Array.from({ length: 23 }, (_, idx) => ({
@@ -62,6 +63,7 @@ test('EnterprisePromptCache renders concise enterprise capabilities without tool
   const rendered = cache.render()
   assert.match(rendered, /杨羊/)
   assert.match(rendered, /服务0/)
+  assert.match(rendered, /用途说明1：先查空间再查工作项/)
   assert.match(rendered, /知识库0/)
   assert.match(rendered, /共 24 个/)
   assert.match(rendered, /共 23 个/)

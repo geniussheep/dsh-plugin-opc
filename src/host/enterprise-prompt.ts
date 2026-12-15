@@ -76,7 +76,8 @@ export class EnterprisePromptCache {
         const tid = typeof svc.tenant_id === 'string' ? svc.tenant_id : ''
         const space = (typeof svc.tenant_name === 'string' && svc.tenant_name.trim()) || spaceNames.get(tid) || tid
         const name = (typeof svc.name === 'string' && svc.name.trim()) || String(svc.service_id ?? '')
-        return { name, space, description: shortText(svc.description, 40) }
+        const summary = typeof svc.description === 'string' && svc.description.trim() ? svc.description : svc.usage_instructions
+        return { name, space, description: shortText(summary, 80) }
       })
     }
 
