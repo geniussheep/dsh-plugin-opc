@@ -880,3 +880,57 @@ test('direct MCP enforces approval for write and require_approval tools with unb
     await auth.dispose()
   }
 })
+
+test('callDirectMcp distinguishes HTTP 401/403, HTTP 502, and network VPN/DNS failures', async () => {
+  const endpoint = 'https://gateway.example/mcp-gateway/online/holo/mcp'
+  const connection = { url: endpoint, transport_type: 'http-streamable' }
+  const discoverOk = (id: number) => Response.json({
+    jsonrpc: '2.0',
+    id,
+    result: {
+      resultType: 'complete',
+      supportedVersions: ['2026-07-28'],
+      capabilities: { tools: {} },
+      _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'test', version: '1' } },
+      ttlMs: 60000,
+      cacheScope: 'private',
+    },
+  })
+
+  await assert.rejects(
+    callDirectMcp(connection, 'list_schemas', {}, undefined, AbortSignal.timeout(1000), async (_url, init) => {
+      const rpc = await new Request(_url, init).json() as { id: number; method: string }
+      if (rpc.method === 'server/discover') return discoverOk(rpc.id)
+      return Response.json({ error: 'unauthorized' }, { status: 401 })
+    }),
+    { code: 'MCP_DIRECT_UNAUTHORIZED', message: /401/ },
+  )
+
+  await assert.rejects(
+    callDirectMcp(connection, 'list_schemas', {}, 'bad-token', AbortSignal.timeout(1000), async () => {
+      return Response.json({ error: 'forbidden' }, { status: 403 })
+    }),
+    { code: 'MCP_DIRECT_UNAUTHORIZED', message: /403/ },
+  )
+
+  await assert.rejects(
+    callDirectMcp(connection, 'list_schemas', {}, 'token', AbortSignal.timeout(1000), async () => {
+      return new Response('bad gateway', { status: 502, statusText: 'Bad Gateway' })
+    }),
+    { code: 'MCP_DIRECT_CONNECTION_FAILED', message: /502/ },
+  )
+
+  await assert.rejects(
+    callDirectMcp(connection, 'list_schemas', {}, 'token', AbortSignal.timeout(1000), async () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' }) })
+    }),
+    { code: 'MCP_DIRECT_CONNECTION_FAILED', message: /VPN|超时/ },
+  )
+
+  await assert.rejects(
+    callDirectMcp(connection, 'list_schemas', {}, 'token', AbortSignal.timeout(1000), async () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }) })
+    }),
+    { code: 'MCP_DIRECT_CONNECTION_FAILED', message: /域名|VPN/ },
+  )
+})
