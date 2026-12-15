@@ -1,5 +1,34 @@
-import { Client, SSEClientTransport, StreamableHTTPClientTransport, UnauthorizedError } from '@modelcontextprotocol/client'
+import { Client, SdkHttpError, SSEClientTransport, SseError, StreamableHTTPClientTransport, UnauthorizedError } from '@modelcontextprotocol/client'
 import { OpcError } from './context.ts'
+
+function httpStatusOf(error: unknown): number | undefined {
+  let current: unknown = error
+  for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth++) {
+    if (current instanceof SdkHttpError) return current.status
+    if (current instanceof SseError && typeof current.code === 'number') return current.code
+    current = 'cause' in current ? (current as { cause?: unknown }).cause : undefined
+  }
+  return undefined
+}
+
+function networkDetailOf(error: unknown): string | undefined {
+  let current: unknown = error
+  for (let depth = 0; depth < 4 && current && typeof current === 'object'; depth++) {
+    const rec = current as { code?: unknown; name?: unknown; cause?: unknown }
+    const code = typeof rec.code === 'string' ? rec.code : ''
+    const name = typeof rec.name === 'string' ? rec.name : ''
+    if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '域名无法解析，请检查网络或是否需要连接公司内网/VPN'
+    if (code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'EHOSTUNREACH' || code === 'ENETUNREACH' || name === 'TimeoutError') {
+      return '网络连接超时或不可达，请检查是否需要连接公司内网/VPN'
+    }
+    if (code === 'ECONNREFUSED') return '目标端口拒绝连接，请检查 MCP 网关服务是否在线'
+    if (code.startsWith('CERT_') || code.startsWith('ERR_TLS_') || code === 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' || code === 'DEPTH_ZERO_SELF_SIGNED_CERT') {
+      return 'HTTPS 证书校验失败'
+    }
+    current = rec.cause
+  }
+  return undefined
+}
 
 export function assertDirectConnection(connection: Record<string, unknown>): { endpoint: URL; transportType: 'http-streamable' | 'sse' } {
   const { url, transport_type: transportType } = connection
@@ -42,9 +71,26 @@ export async function callDirectMcp(
     return await client.callTool({ name: toolName, arguments: args }, { signal, ...(timeoutMs !== undefined ? { timeout: timeoutMs } : {}) })
   } catch (error) {
     if (error instanceof OpcError) throw error
-    if (error instanceof UnauthorizedError) throw new OpcError('MCP_DIRECT_UNAUTHORIZED', 'MCP 网关拒绝了当前凭证，请核对路由的认证配置。')
-    if (submitted) throw new OpcError('INVOCATION_UNKNOWN_OUTCOME', 'MCP 调用已发出但未获得确认结果，请核实后再试。')
-    throw new OpcError('MCP_DIRECT_CONNECTION_FAILED', '无法连接到 MCP 服务，请检查地址或网关配置。')
+    const status = httpStatusOf(error)
+    if (error instanceof UnauthorizedError || status === 401 || status === 403) {
+      throw new OpcError(
+        'MCP_DIRECT_UNAUTHORIZED',
+        status === 403
+          ? 'MCP 网关拒绝访问（HTTP 403），请核对当前账号权限或路由认证配置。'
+          : 'MCP 网关拒绝了当前凭证（HTTP 401），请核对路由的 JWT 密钥或认证配置。',
+      )
+    }
+    if (submitted) {
+      if (status !== undefined && status >= 400 && status < 500) {
+        throw new OpcError('MCP_DIRECT_REQUEST_FAILED', `MCP 网关拒绝了本次请求（HTTP ${status}），请检查调用参数或网关配置。`)
+      }
+      throw new OpcError('INVOCATION_UNKNOWN_OUTCOME', 'MCP 调用已发出但未获得确认结果，请核实后再试。')
+    }
+    if (status !== undefined) {
+      throw new OpcError('MCP_DIRECT_CONNECTION_FAILED', `无法连接到 MCP 服务（HTTP ${status}），请检查地址或网关配置。`)
+    }
+    const detail = networkDetailOf(error)
+    throw new OpcError('MCP_DIRECT_CONNECTION_FAILED', detail ? `无法连接到 MCP 服务（${detail}），请检查地址或网关配置。` : '无法连接到 MCP 服务，请检查地址或网关配置。')
   } finally {
     await client.close().catch(() => {})
   }
