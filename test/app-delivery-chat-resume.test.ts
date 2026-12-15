@@ -8,11 +8,13 @@ import { setTimeout } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import LlmRuntime, { createUserMessage, LlmAdapter, ReasoningEffortId, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
-import SessionStore, { type SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { attachAppAgent } from '../src/host/app-agent.ts'
 import { AppDelivery, type DeliveryJob } from '../src/host/app-delivery.ts'
@@ -65,13 +67,14 @@ async function verifyChatResume(keepCurrentSession: boolean, viaButton = false) 
   const delivery = new AppDelivery(core, workDir, { read: async () => ({}), write: async () => {} })
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionStore)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolExecutor)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop)
   const adapter = new DeliveryAdapter()
   ctx.llm.registerAdapter(['original', 'switched'], adapter)
   attachAppAgent(ctx, delivery)
