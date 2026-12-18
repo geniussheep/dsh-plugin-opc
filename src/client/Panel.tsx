@@ -1094,6 +1094,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
   const [kbSearchMode, setKbSearchMode] = useState<'doc' | 'kb'>('kb')
   const [docQuery, setDocQuery] = useState('')
   const [hasSearchedDoc, setHasSearchedDoc] = useState(false)
+  const [searchingDoc, setSearchingDoc] = useState(false)
   const [mcpSearch, setMcpSearch] = useState('')
   const [mcpFilter, setMcpFilter] = useState<'all' | 'connected' | 'unmounted'>('all')
   const [selectedMcpServiceKey, setSelectedMcpServiceKey] = useState<string | null>(null)
@@ -1178,7 +1179,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
   }, [api, kind, q])
 
   useEffect(() => {
-    epoch.current++; setItems([]); setKnowledgeFilter('all'); setIncludesSharedKnowledge(null); setHits([]); setDoc(''); setDocTitle(''); setActiveDoc(null); setServices([]); setKb(''); setDocQuery(''); setHasSearchedDoc(false); setMcpSearch(''); setMcpFilter('all'); setSelectedMcpServiceKey(null); setListPage(1); setFilter('all'); setBusy(false); setError('')
+    epoch.current++; setItems([]); setKnowledgeFilter('all'); setIncludesSharedKnowledge(null); setHits([]); setDoc(''); setDocTitle(''); setActiveDoc(null); setServices([]); setKb(''); setDocQuery(''); setHasSearchedDoc(false); setSearchingDoc(false); setMcpSearch(''); setMcpFilter('all'); setSelectedMcpServiceKey(null); setListPage(1); setFilter('all'); setBusy(false); setError('')
     if (state.signedIn) void run(load)
   }, [state.context?.contextId, sessionId, kind])
 
@@ -1487,7 +1488,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
           </div>
         )}
 
-        {kbSearchMode === 'doc' && <>
+        {kbSearchMode === 'doc' && (
           <form
             className="s2-panel-full"
             onSubmit={e => {
@@ -1495,11 +1496,16 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
               if (!docQuery.trim()) return
               const version = epoch.current
               const [selectedTenant, selectedKb] = kb.includes('::') ? kb.split('::') : ['', kb]
+              setSearchingDoc(true)
               void run(async () => {
-                const result = JSON.parse(await api.searchKnowledge(sessionId, docQuery.trim(), selectedKb, context.contextId, selectedTenant))
-                if (version === epoch.current) {
-                  setHits(result.results ?? [])
-                  setHasSearchedDoc(true)
+                try {
+                  const result = JSON.parse(await api.searchKnowledge(sessionId, docQuery.trim(), selectedKb, context.contextId, selectedTenant))
+                  if (version === epoch.current) {
+                    setHits(result.results ?? [])
+                    setHasSearchedDoc(true)
+                  }
+                } finally {
+                  if (version === epoch.current) setSearchingDoc(false)
                 }
               })
             }}
@@ -1526,7 +1532,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
               value={docQuery}
               onChange={e => setDocQuery(e.target.value)}
             />
-            <button className="s2-btn-blue" disabled={busy}>{t("panel.search")}</button>
+            <button className="s2-btn-blue" disabled={busy || searchingDoc}>{t("panel.search")}</button>
             {(docQuery || hits.length > 0 || hasSearchedDoc) && (
               <button
                 type="button"
@@ -1536,20 +1542,59 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                   setHits([])
                   setDoc('')
                   setHasSearchedDoc(false)
+                  setSearchingDoc(false)
                 }}
               >
                 {t("panel.clear")}
               </button>
             )}
           </form>
+        )}
 
-          {hasSearchedDoc && hits.length === 0 && !busy && (
+        {kbSearchMode === 'kb' && (
+          <form
+            className="s2-panel-catalog"
+            onSubmit={e => { e.preventDefault(); setListPage(1) }}
+          >
+            <input
+              aria-label={t("panel.filterKnowledgeBases")}
+              className="s2-input-catalog"
+              placeholder={t("panel.filterByKbNameOrDescription")}
+              value={q}
+              onChange={e => { setQ(e.target.value); setListPage(1) }}
+            />
+            {includesSharedKnowledge && <select aria-label={t("panel.kbSource")} value={knowledgeFilter} onChange={e => { setKnowledgeFilter(e.target.value as typeof knowledgeFilter); setListPage(1) }}>
+              <option value="all">{t("panel.all")}</option>
+              <option value="owned">{t("panel.owned")}</option>
+              <option value="shared">{t("panel.shared")}</option>
+            </select>}
+            {q && (
+              <button
+                type="button"
+                className="btn-sm"
+                onClick={() => { setQ(''); setListPage(1) }}
+              >
+                {t("panel.clear_2")}
+              </button>
+            )}
+          </form>
+        )}
+
+        {kbSearchMode === 'doc' && (searchingDoc || hasSearchedDoc || hits.length > 0) ? <>
+          {searchingDoc && (
+            <div className="kb-loading-center">
+              <div className="kb-spinner" aria-hidden="true" />
+              <div className="kb-loading-text">正在检索知识库文档…</div>
+            </div>
+          )}
+
+          {!searchingDoc && hasSearchedDoc && hits.length === 0 && (
             <div className="notice" style={{ background: '#f8fafc', borderColor: '#94a3b8', color: '#64748b', fontSize: 12, margin: '8px 0' }}>
               {t("panel.noMatchingSnippetsForTryAnother", { q: docQuery })}
             </div>
           )}
 
-          {hits.length > 0 && (
+          {!searchingDoc && hits.length > 0 && (
             <div className="kb-results-card">
               <div className="kb-results-header">
                 <div className="kb-results-title">
@@ -1602,36 +1647,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
               })}
             </div>
           )}
-        </>}
-
-        {kbSearchMode === 'kb' && <>
-          <form
-            className="s2-panel-catalog"
-            onSubmit={e => { e.preventDefault(); setListPage(1) }}
-          >
-            <input
-              aria-label={t("panel.filterKnowledgeBases")}
-              className="s2-input-catalog"
-              placeholder={t("panel.filterByKbNameOrDescription")}
-              value={q}
-              onChange={e => { setQ(e.target.value); setListPage(1) }}
-            />
-            {includesSharedKnowledge && <select aria-label={t("panel.kbSource")} value={knowledgeFilter} onChange={e => { setKnowledgeFilter(e.target.value as typeof knowledgeFilter); setListPage(1) }}>
-              <option value="all">{t("panel.all")}</option>
-              <option value="owned">{t("panel.owned")}</option>
-              <option value="shared">{t("panel.shared")}</option>
-            </select>}
-            {q && (
-              <button
-                type="button"
-                className="btn-sm"
-                onClick={() => { setQ(''); setListPage(1) }}
-              >
-                {t("panel.clear_2")}
-              </button>
-            )}
-          </form>
-
+        </> : <>
           {includesSharedKnowledge === false && <div className="notice">{t("panel.currentPlatformVersionOnlyListsKbs")}</div>}
           {items.length > 0 && knowledgeItems.length === 0 && <div className="notice">{t("panel.noKbsUnderThisFilter")}</div>}
           {(() => {
