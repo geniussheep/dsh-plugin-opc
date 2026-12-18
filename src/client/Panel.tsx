@@ -1082,11 +1082,15 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
   const [showSettings, setShowSettings] = useState(false)
   const [knowledgeFilter, setKnowledgeFilter] = useState<'all' | 'owned' | 'shared'>('all')
   const [includesSharedKnowledge, setIncludesSharedKnowledge] = useState<boolean | null>(null)
+  const kbFilterNeedle = q.trim().toLowerCase()
   const knowledgeItems = items.filter(item => {
     const shared = item.source_tenant_id && item.source_tenant_id !== item.tenant_id
-    return knowledgeFilter === 'all' || (knowledgeFilter === 'shared' ? shared : !shared)
+    if (!(knowledgeFilter === 'all' || (knowledgeFilter === 'shared' ? shared : !shared))) return false
+    if (!kbFilterNeedle) return true
+    return [item.name, item.description, item.tenant_name, item.source_tenant_name]
+      .some(value => typeof value === 'string' && value.toLowerCase().includes(kbFilterNeedle))
   })
-  const [kbSearchMode, setKbSearchMode] = useState<'doc' | 'kb'>('doc')
+  const [kbSearchMode, setKbSearchMode] = useState<'doc' | 'kb'>('kb')
   const [docQuery, setDocQuery] = useState('')
   const [hasSearchedDoc, setHasSearchedDoc] = useState(false)
   const [mcpSearch, setMcpSearch] = useState('')
@@ -1415,8 +1419,16 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
       )}
 
       {kind === 'knowledge' && !activeDoc && <>
-        {/* Tab Header */}
         <div className="s2-kb-tabs">
+          <button
+            type="button"
+            className={`s2-kb-tab s2-kb-tab-catalog ${kbSearchMode === 'kb' ? 'active' : ''}`}
+            aria-pressed={kbSearchMode === 'kb'}
+            onClick={() => setKbSearchMode('kb')}
+          >
+            <AppIcon name="folder" size={14} /><span>{t("panel.knowledgeBases")}</span>
+            <span className="badge" style={{ fontSize: 10, padding: '1px 5px' }}>{knowledgeItems.length}</span>
+          </button>
           <button
             type="button"
             className={`s2-kb-tab ${kbSearchMode === 'doc' ? 'active' : ''}`}
@@ -1427,22 +1439,18 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
             }}
           >
             <AppIcon name="file" size={14} /><span>{t("panel.fullTextSearch")}</span>
-            <span className="s2-badge-rec">{t("common.recommended")}</span>
             {hits.length > 0 && <span className="badge badge-ok" style={{ fontSize: 10, padding: '1px 5px' }}>{hits.length}</span>}
-          </button>
-          <button
-            type="button"
-            className={`s2-kb-tab s2-kb-tab-catalog ${kbSearchMode === 'kb' ? 'active' : ''}`}
-            aria-pressed={kbSearchMode === 'kb'}
-            onClick={() => setKbSearchMode('kb')}
-          >
-            <AppIcon name="folder" size={14} /><span>{t("panel.kbCatalogFilter")}</span>
-            {q && <span className="badge badge-warn" style={{ fontSize: 10, padding: '1px 5px' }}>{t("panel.filtered")}</span>}
           </button>
         </div>
 
-        {/* Tab 1: 文档全文检索模式 */}
-        {kbSearchMode === 'doc' && (
+        {pin && (
+          <div className="notice">
+            <strong>{t("panel.pinnedKbScope")}</strong>{(items.find(item => item.knowledge_base_id === pin && (!pinDetail || item.tenant_id === pinDetail.tenantId))?.name) ?? pin}
+            <button style={{ marginLeft: 8 }} onClick={action(async () => { await api.setPinnedKnowledgeScope(sessionId, null, context.contextId, '') })}>{t("panel.unpin")}</button>
+          </div>
+        )}
+
+        {kbSearchMode === 'doc' && <>
           <form
             className="s2-panel-full"
             onSubmit={e => {
@@ -1497,199 +1505,158 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
               </button>
             )}
           </form>
-        )}
 
-        {/* Tab 2: 知识库目录筛选模式 */}
-        {kbSearchMode === 'kb' && (
+          {hasSearchedDoc && hits.length === 0 && !busy && (
+            <div className="notice" style={{ background: '#f8fafc', borderColor: '#94a3b8', color: '#64748b', fontSize: 12, margin: '8px 0' }}>
+              {t("panel.noMatchingSnippetsForTryAnother", { q: docQuery })}
+            </div>
+          )}
+
+          {hits.length > 0 && (
+            <div className="kb-results-card">
+              <div className="kb-results-header">
+                <div className="kb-results-title">
+                  <span>{t("panel.searchResults")}</span>
+                  <span className="badge badge-ok">{t("panel.snippets", { n: hits.length })}</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => { setHits([]); setDoc(''); setHasSearchedDoc(false) }}
+                >
+                  {t("panel.collapse")}
+                </button>
+              </div>
+              {hits.map((hit, i) => {
+                const hitTenant = String(hit.tenant_id ?? hit.source_tenant ?? '')
+                const hitInfo = resolveSpaceInfo(
+                  hitTenant,
+                  typeof hit.tenant_name === 'string' ? hit.tenant_name : undefined,
+                  typeof hit.source_tenant === 'string' ? hit.source_tenant : undefined,
+                  typeof hit.source_tenant_name === 'string' ? hit.source_tenant_name : undefined,
+                )
+                return (
+                <div key={String(hit.knowledge_id) + i} className="resource-card" style={{ marginBottom: 8, padding: 12 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                    <button
+                      style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 600, color: '#2563eb', cursor: 'pointer' }}
+                      onClick={action(async () => {
+                        const version = epoch.current
+                        const opened = await openKnowledgeDoc(
+                          String(hit.knowledge_id),
+                          context.contextId,
+                          hitTenant,
+                          typeof hit.title === 'string' ? hit.title : '',
+                          hitInfo.ownerName || undefined,
+                        )
+                        if (version === epoch.current) {
+                          setDocTitle(opened.title)
+                          setDoc(opened.content)
+                          setActiveDoc(opened)
+                        }
+                      })}
+                    >
+                      📖 {String(hit.title ?? hit.knowledge_id)}
+                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                      {hitInfo.ownerName && <span className="badge">{hitInfo.ownerName}</span>}
+                      {typeof hit.score === 'number' && <span className="badge">{t("panel.score", { s: hit.score.toFixed(2) })}</span>}
+                    </div>
+                  </div>
+                  <p style={{ margin: '6px 0 0', fontSize: 12, color: '#64748b', lineHeight: 1.5 }}>
+                    {String(hit.snippet ?? hit.content ?? '')}
+                  </p>
+                </div>
+                )
+              })}
+            </div>
+          )}
+        </>}
+
+        {kbSearchMode === 'kb' && <>
           <form
             className="s2-panel-catalog"
-            onSubmit={e => { e.preventDefault(); setListPage(1); void run(load) }}
+            onSubmit={e => { e.preventDefault(); setListPage(1) }}
           >
             <input
               aria-label={t("panel.filterKnowledgeBases")}
               className="s2-input-catalog"
               placeholder={t("panel.filterByKbNameOrDescription")}
               value={q}
-              onChange={e => setQ(e.target.value)}
+              onChange={e => { setQ(e.target.value); setListPage(1) }}
             />
-            <button className="s2-btn-amber" disabled={busy}>{t("panel.filter")}</button>
-            {q && (
-              <button
-                type="button"
-                className="btn-sm"
-                onClick={() => { setQ(''); setListPage(1); void run(() => load('')) }}
-              >
-                {t("panel.clear_2")}
-              </button>
-            )}
-          </form>
-        )}
-
-        {hasSearchedDoc && hits.length === 0 && !busy && (
-          <div className="notice" style={{ background: '#f8fafc', borderColor: '#94a3b8', color: '#64748b', fontSize: 12, margin: '8px 0' }}>
-            {t("panel.noMatchingSnippetsForTryAnother", { q: docQuery })}
-          </div>
-        )}
-
-        {hits.length > 0 && (
-          <div className="kb-results-card">
-            <div className="kb-results-header">
-              <div className="kb-results-title">
-                <span>{t("panel.searchResults")}</span>
-                <span className="badge badge-ok">{t("panel.snippets", { n: hits.length })}</span>
-              </div>
-              <button
-                type="button"
-                className="btn-sm"
-                onClick={() => { setHits([]); setDoc(''); setHasSearchedDoc(false) }}
-              >
-                {t("panel.collapse")}
-              </button>
-            </div>
-            {hits.map((hit, i) => {
-              const hitTenant = String(hit.tenant_id ?? hit.source_tenant ?? '')
-              const hitInfo = resolveSpaceInfo(
-                hitTenant,
-                typeof hit.tenant_name === 'string' ? hit.tenant_name : undefined,
-                typeof hit.source_tenant === 'string' ? hit.source_tenant : undefined,
-                typeof hit.source_tenant_name === 'string' ? hit.source_tenant_name : undefined,
-              )
-              return (
-              <div key={String(hit.knowledge_id) + i} className="resource-card" style={{ marginBottom: 8, padding: 12 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <button
-                    style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 600, color: '#2563eb', cursor: 'pointer' }}
-                    onClick={action(async () => {
-                      const version = epoch.current
-                      const opened = await openKnowledgeDoc(
-                        String(hit.knowledge_id),
-                        context.contextId,
-                        hitTenant,
-                        typeof hit.title === 'string' ? hit.title : '',
-                        hitInfo.ownerName || undefined,
-                      )
-                      if (version === epoch.current) {
-                        setDocTitle(opened.title)
-                        setDoc(opened.content)
-                        setActiveDoc(opened)
-                      }
-                    })}
-                  >
-                    📖 {String(hit.title ?? hit.knowledge_id)}
-                  </button>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                    {hitInfo.ownerName && <span className="badge">{hitInfo.ownerName}</span>}
-                    {typeof hit.score === 'number' && <span className="badge">{t("panel.score", { s: hit.score.toFixed(2) })}</span>}
-                  </div>
-                </div>
-                <p style={{ margin: '6px 0 0', fontSize: 12, color: '#64748b', lineHeight: 1.5 }}>
-                  {String(hit.snippet ?? hit.content ?? '')}
-                </p>
-              </div>
-              )
-            })}
-          </div>
-        )}
-
-        {doc && (
-          <div className="doc-box" style={{ marginTop: 0, marginBottom: 14 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <strong>{docTitle || t("panel.documentContent")}</strong>
-              <button onClick={() => { setDoc(''); setDocTitle('') }}>{t("panel.close")}</button>
-            </div>
-            <Markdown>{doc}</Markdown>
-          </div>
-        )}
-
-        {pin && (
-          <div className="notice">
-            <strong>{t("panel.pinnedKbScope")}</strong>{(items.find(item => item.knowledge_base_id === pin && (!pinDetail || item.tenant_id === pinDetail.tenantId))?.name) ?? pin}
-            <button style={{ marginLeft: 8 }} onClick={action(async () => { await api.setPinnedKnowledgeScope(sessionId, null, context.contextId, '') })}>{t("panel.unpin")}</button>
-          </div>
-        )}
-
-        <div className="kb-section-header">
-          <div className="kb-section-title">
-            <span>{t("panel.knowledgeBases")}</span>
-            <span className="badge">{knowledgeItems.length}</span>
             {includesSharedKnowledge && <select aria-label={t("panel.kbSource")} value={knowledgeFilter} onChange={e => { setKnowledgeFilter(e.target.value as typeof knowledgeFilter); setListPage(1) }}>
               <option value="all">{t("panel.all")}</option>
               <option value="owned">{t("panel.owned")}</option>
               <option value="shared">{t("panel.shared")}</option>
             </select>}
-          </div>
-          {q ? (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span className="badge badge-warn">{t("panel.filteredBy", { q })}</span>
-              <button className="btn-sm" onClick={() => { setQ(''); setListPage(1); void run(() => load('')) }}>{t("panel.clear_3")}</button>
-            </div>
-          ) : (
-            <span style={{ fontSize: 11, color: '#94a3b8' }}>{t("panel.clickSearchKbToFocusSearch")}</span>
-          )}
-        </div>
+            {q && (
+              <button
+                type="button"
+                className="btn-sm"
+                onClick={() => { setQ(''); setListPage(1) }}
+              >
+                {t("panel.clear_2")}
+              </button>
+            )}
+          </form>
 
-        {includesSharedKnowledge === false && <div className="notice">{t("panel.currentPlatformVersionOnlyListsKbs")}</div>}
-        {items.length > 0 && knowledgeItems.length === 0 && <div className="notice">{t("panel.noKbsUnderThisFilter")}</div>}
-        {(() => {
-          const { pageItems, currentPage } = paginateItems(knowledgeItems, listPage, listPageSize)
-          return <>
-            <div className="cards-grid">
-              {pageItems.map(item => {
-                const info = resolveSpaceInfo(item.tenant_id, item.tenant_name, item.source_tenant_id, item.source_tenant_name)
-                return (
-                <article key={`${item.tenant_id}:${item.knowledge_base_id}`} className="resource-card">
-                  <div>
-                    <div className="card-header">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                        <div className="card-icon" style={{ background: '#f8fafc', color: '#334155' }}>📖</div>
-                        <h3 className="card-title">{item.name}</h3>
+          {includesSharedKnowledge === false && <div className="notice">{t("panel.currentPlatformVersionOnlyListsKbs")}</div>}
+          {items.length > 0 && knowledgeItems.length === 0 && <div className="notice">{t("panel.noKbsUnderThisFilter")}</div>}
+          {(() => {
+            const { pageItems, currentPage } = paginateItems(knowledgeItems, listPage, listPageSize)
+            return <>
+              <div className="cards-grid">
+                {pageItems.map(item => {
+                  const info = resolveSpaceInfo(item.tenant_id, item.tenant_name, item.source_tenant_id, item.source_tenant_name)
+                  return (
+                  <article key={`${item.tenant_id}:${item.knowledge_base_id}`} className="resource-card">
+                    <div>
+                      <div className="card-header">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                          <div className="card-icon" style={{ background: '#f8fafc', color: '#334155' }}>📖</div>
+                          <h3 className="card-title">{item.name}</h3>
+                        </div>
+                        <span className={`badge ${item.availability === 'available' ? 'badge-ok' : ''}`}>
+                          {item.availability === 'available' ? t("panel.ready") : t("panel.unavailable")}
+                        </span>
                       </div>
-                      <span className={`badge ${item.availability === 'available' ? 'badge-ok' : ''}`}>
-                        {item.availability === 'available' ? t("panel.ready") : t("panel.unavailable")}
-                      </span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
+                        <span className="badge">
+                          {info.isShared ? t("panel.sharedBy", { name: info.ownerName }) : info.ownerName}{info.isShared && item.permission === 'viewer' ? t("panel.readOnly") : ''}
+                        </span>
+                      </div>
+                      <p className="card-desc">{item.description || t("panel.noDescription")}</p>
                     </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
-                      <span className="badge">
-                        {info.isShared ? t("panel.sharedBy", { name: info.ownerName }) : info.ownerName}{info.isShared && item.permission === 'viewer' ? t("panel.readOnly") : ''}
-                      </span>
+                    <div className="card-actions">
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          setKb(`${item.tenant_id}::${item.knowledge_base_id!}`)
+                          setKbSearchMode('doc')
+                          setTimeout(() => {
+                            docInputRef.current?.focus()
+                            docInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                          }, 50)
+                        }}
+                      >
+                        {t("panel.searchKb")}
+                      </button>
                     </div>
-                    <p className="card-desc">{item.description || t("panel.noDescription")}</p>
-                  </div>
-                  <div className="card-actions">
-                    <button
-                      className="primary"
-                      disabled={busy || item.availability !== 'available'}
-                      onClick={action(async () => { await api.setPinnedKnowledgeScope(sessionId, item.knowledge_base_id!, context.contextId, item.tenant_id) })}
-                    >
-                      {t("panel.pinScope")}
-                    </button>
-                    <button
-                      style={{ background: '#f1f5f9', color: '#334155', border: '1px solid #e2e8f0' }}
-                      onClick={() => {
-                        setKb(`${item.tenant_id}::${item.knowledge_base_id!}`)
-                        setKbSearchMode('doc')
-                        setTimeout(() => {
-                          docInputRef.current?.focus()
-                          docInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                        }, 50)
-                      }}
-                    >
-                      {t("panel.searchKb")}
-                    </button>
-                  </div>
-                </article>
-                )
-              })}
-            </div>
-            <Pagination
-              totalItems={knowledgeItems.length}
-              page={currentPage}
-              pageSize={listPageSize}
-              onPageChange={setListPage}
-              onPageSizeChange={updateListPageSize}
-            />
-          </>
-        })()}
+                  </article>
+                  )
+                })}
+              </div>
+              <Pagination
+                totalItems={knowledgeItems.length}
+                page={currentPage}
+                pageSize={listPageSize}
+                onPageChange={setListPage}
+                onPageSizeChange={updateListPageSize}
+              />
+            </>
+          })()}
+        </>}
       </>}
 
       {/* Skills View - 方案二：独立指令栏与分类Pills */}

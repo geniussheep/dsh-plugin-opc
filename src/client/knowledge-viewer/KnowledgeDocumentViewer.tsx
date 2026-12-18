@@ -73,39 +73,43 @@ export function KnowledgeDocumentViewer({
   return (
     <div className="kb-reader-root">
       <div className="kb-reader-toolbar">
-        <div className="kb-reader-left">
+        <div className="kb-reader-header-row">
           <button type="button" className="btn-sm" onClick={onClose}>← 返回</button>
           {ext && <span className="kb-reader-ext">{ext.toUpperCase()}</span>}
           <span className="kb-reader-title" title={doc.title || doc.filename}>{doc.title || doc.filename}</span>
-          {doc.spaceLabel && <span className="badge">{doc.spaceLabel}</span>}
+          {doc.spaceLabel && <span className="badge kb-reader-space" title={doc.spaceLabel}>{doc.spaceLabel}</span>}
         </div>
-        <div className="kb-reader-actions">
-          {canPreviewOriginal && (
-            <div className="kb-mode-switch">
-              <button
-                type="button"
-                className={`kb-mode-btn ${mode === 'preview' ? 'kb-mode-btn-active' : ''}`}
-                onClick={() => { setFallbackReason(''); setMode('preview') }}
-              >
-                原文件预览
-              </button>
-              <button
-                type="button"
-                className={`kb-mode-btn ${mode === 'parsed' ? 'kb-mode-btn-active' : ''}`}
-                onClick={() => setMode('parsed')}
-              >
-                解析正文
-              </button>
-            </div>
-          )}
-          <button type="button" className="btn-sm" onClick={() => void handleCopy()}>
-            {copied ? '已复制' : '复制'}
-          </button>
-          {onOpenNative && (
-            <button type="button" className="btn-sm" disabled={openingNative} onClick={() => void handleOpenNative()}>
-              {openingNative ? '打开中…' : '本机打开'}
+        <div className="kb-reader-action-row">
+          <div className="kb-reader-actions-left">
+            {canPreviewOriginal && (
+              <div className="kb-mode-switch">
+                <button
+                  type="button"
+                  className={`kb-mode-btn ${mode === 'preview' ? 'kb-mode-btn-active' : ''}`}
+                  onClick={() => { setFallbackReason(''); setMode('preview') }}
+                >
+                  原文件预览
+                </button>
+                <button
+                  type="button"
+                  className={`kb-mode-btn ${mode === 'parsed' ? 'kb-mode-btn-active' : ''}`}
+                  onClick={() => setMode('parsed')}
+                >
+                  解析正文
+                </button>
+              </div>
+            )}
+          </div>
+          <div className="kb-reader-actions-right">
+            <button type="button" className="btn-sm" onClick={() => void handleCopy()}>
+              {copied ? '已复制' : '复制'}
             </button>
-          )}
+            {onOpenNative && (
+              <button type="button" className="btn-sm" disabled={openingNative} onClick={() => void handleOpenNative()}>
+                {openingNative ? '打开中…' : '本机打开'}
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
