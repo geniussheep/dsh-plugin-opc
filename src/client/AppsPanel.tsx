@@ -189,6 +189,8 @@ function jobStatusTone(status?: string, locale: ClientLocale = 'zh'): { text: st
   switch (status) {
     case 'running':
       return { text: translate(locale, "apps.running"), pillClass: 'oa-pill-ok' }
+    case 'restarting':
+      return { text: translate(locale, "apps.restarting"), pillClass: 'oa-pill-warn', spinning: true }
     case 'verified':
       return { text: translate(locale, 'apps.deploymentVerified'), pillClass: 'oa-pill-ok' }
     case 'awaiting_page_verification':
@@ -685,7 +687,8 @@ export function AppsPanel({
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailBusy, setDetailBusy] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
-  const [runtimePanel, setRuntimePanel] = useState<{ app: RuntimeApp; confirmRestart: boolean } | null>(null)
+  const [restartConfirmApp, setRestartConfirmApp] = useState<RuntimeApp | null>(null)
+  const [activeRuntimeSlug, setActiveRuntimeSlug] = useState<string | null>(null)
   const [runtimeData, setRuntimeData] = useState<{ slug: string; status: RuntimeManagementStatus } | null>(null)
   const [runtimeError, setRuntimeError] = useState<{ slug: string; message: string } | null>(null)
   const [runtimeSubmitting, setRuntimeSubmitting] = useState(false)
@@ -1025,6 +1028,7 @@ export function AppsPanel({
         setStorageOverview(stgParsed)
         setDetailLogsData(logParsed)
         setDetailLogsSubTab((logParsed.failedAttempt || detail.status === 'failed' && !logParsed.runtime) ? 'build' : 'runtime')
+        if (!preserveFeedback) setRuntimeRefresh(value => value + 1)
       } catch (error) {
         if (request === detailLoad.current) setDetailError(readErrorMessage(error, '加载应用详情失败'))
       } finally {
@@ -1059,7 +1063,7 @@ export function AppsPanel({
     return () => clearInterval(timer)
   }, [viewMode, detailTab, detailApp?.slug, api.appMetrics, resourceAutoRefresh, loadAppMetrics])
 
-  const runtimeSlug = runtimePanel?.app.slug ?? (viewMode === 'detail' && detailApp?.can_manage === true ? detailApp.slug : undefined)
+  const runtimeSlug = viewMode === 'detail' && detailApp?.can_manage === true ? detailApp.slug : activeRuntimeSlug ?? undefined
   const runtimeStatus = runtimeData?.slug === runtimeSlug ? runtimeData?.status : undefined
   const runtimeOperation = runtimeStatus?.operation
   const currentRuntimeError = runtimeError?.slug === runtimeSlug ? runtimeError?.message : undefined
@@ -1085,7 +1089,16 @@ export function AppsPanel({
   }, [api, contextId, runtimeSlug, runtimeRefresh])
 
   useEffect(() => {
-    setRuntimePanel(null)
+    if (viewMode !== 'list' || !apps.some(app => app.status === 'restarting')) return
+    const timer = setInterval(() => {
+      void loadWorkspaceData(true)
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [viewMode, apps, loadWorkspaceData])
+
+  useEffect(() => {
+    setRestartConfirmApp(null)
+    setActiveRuntimeSlug(null)
     setRuntimeData(null)
     setRuntimeError(null)
     setRuntimeSubmitting(false)
@@ -1093,32 +1106,33 @@ export function AppsPanel({
 
   useEffect(() => {
     if (runtimeOperation?.state !== 'succeeded' ||
-        viewMode !== 'detail' || detailApp?.slug !== runtimeSlug ||
         refreshedRuntimeOperation.current === runtimeOperation.id) return
-    if (runtimeOperation.kind === 'restart') {
+    if (viewMode === 'detail' && detailApp?.slug === runtimeSlug) {
+      if (runtimeOperation.kind === 'restart') {
+        refreshedRuntimeOperation.current = runtimeOperation.id
+        void openAppDetail(runtimeSlug!, detailTab, true)
+        void loadWorkspaceData(true)
+        return
+      }
       refreshedRuntimeOperation.current = runtimeOperation.id
-      void openAppDetail(runtimeSlug!, detailTab, true)
-      void loadWorkspaceData(true)
+      if (runtimeStatus?.config_revision !== (versions.find(version => version.is_active)?.config_revision ?? '')) {
+        void openAppDetail(runtimeSlug!, 'configs', true)
+        void loadWorkspaceData(true)
+      }
       return
     }
-    refreshedRuntimeOperation.current = runtimeOperation.id
-    if (runtimeStatus?.config_revision !== (versions.find(version => version.is_active)?.config_revision ?? '')) {
-      void openAppDetail(runtimeSlug!, 'configs', true)
+    if (viewMode === 'list' && activeRuntimeSlug && runtimeSlug === activeRuntimeSlug) {
+      refreshedRuntimeOperation.current = runtimeOperation.id
+      setActiveRuntimeSlug(null)
       void loadWorkspaceData(true)
     }
-  }, [runtimeOperation, runtimeStatus, viewMode, detailApp?.slug, detailTab, runtimeSlug, versions, openAppDetail, loadWorkspaceData])
-
-  const openRuntimePanel = (app: RuntimeApp, confirmRestart: boolean) => {
-    setRuntimeError(null)
-    setRuntimePanel({ app, confirmRestart })
-    setRuntimeRefresh(value => value + 1)
-  }
+  }, [runtimeOperation, runtimeStatus, viewMode, detailApp?.slug, detailTab, runtimeSlug, activeRuntimeSlug, versions, openAppDetail, loadWorkspaceData])
 
   const submitRuntimeChange = async (app: RuntimeApp, command: RuntimeCommand) => {
     if (!api.appRuntimeChange || runtimeSubmitting) return
     setRuntimeSubmitting(true)
     setRuntimeError(null)
-    setRuntimePanel({ app, confirmRestart: false })
+    setActiveRuntimeSlug(app.slug)
     try {
       const operation = JSON.parse(await api.appRuntimeChange(app.slug, JSON.stringify(command), contextId)) as RuntimeOperation
       if (runtimeContext.current !== contextId) return
@@ -1136,7 +1150,12 @@ export function AppsPanel({
       }))
       setRuntimeRefresh(value => value + 1)
     } catch (error) {
-      if (runtimeContext.current === contextId) setRuntimeError({ slug: app.slug, message: readErrorMessage(error, '操作提交失败') })
+      if (runtimeContext.current === contextId) {
+        const message = readErrorMessage(error, '操作提交失败')
+        setRuntimeError({ slug: app.slug, message })
+        if (viewMode === 'list') setBannerNotice({ kind: 'error', text: message })
+        else if (viewMode === 'detail') setDetailError(message)
+      }
     } finally {
       if (runtimeContext.current === contextId) setRuntimeSubmitting(false)
     }
@@ -2119,9 +2138,10 @@ export function AppsPanel({
         return <>
         <div className="oa-apps-grid">
           {pageApps.map(app => {
-            const tone = jobStatusTone(app.status, locale)
+            const appRestarting = app.status === 'restarting' || (runtimeSlug === app.slug && (runtimeSubmitting || runtimeOperationBusy(runtimeOperation)))
+            const tone = jobStatusTone(appRestarting ? 'restarting' : app.status, locale)
             const readOnly = app.can_manage !== true
-            const isFailed = app.status === 'failed' || app.status === 'unhealthy'
+            const isFailed = !appRestarting && (app.status === 'failed' || app.status === 'unhealthy')
             const matchingJob = findAppJob(jobs, app)
             return (
               <article key={app.slug} className="oa-app-card">
@@ -2136,7 +2156,10 @@ export function AppsPanel({
                       <div className="oa-app-card-slug oa-mono" title={app.slug}>{app.slug}</div>
                     </div>
                   </div>
-                  <span className={`oa-app-card-status oa-pill ${tone.pillClass}`}>
+                  <span
+                    className={`oa-app-card-status oa-pill ${tone.pillClass}`}
+                    title={appRestarting ? (runtimeSlug === app.slug ? runtimeOperation?.message : undefined) || t("apps.restarting") : undefined}
+                  >
                     <span className={`oa-dot${tone.spinning ? ' oa-pulse' : ''}`} />
                     {tone.text}
                   </span>
@@ -2211,7 +2234,7 @@ export function AppsPanel({
                     </>
                   )}
                   {!readOnly && (app.current_version ?? 0) > 0 && api.appRuntimeStatus && api.appRuntimeChange && (
-                    <button type="button" className="oa-btn oa-btn-xs" onClick={() => openRuntimePanel(app, true)}>{t("apps.restart")}</button>
+                    <button type="button" className="oa-btn oa-btn-xs" disabled={appRestarting || runtimeSubmitting} onClick={() => setRestartConfirmApp(app)}>{t("apps.restart")}</button>
                   )}
                   <button type="button" className="oa-btn oa-btn-xs oa-btn-link oa-app-card-detail"
                     onClick={() => void openAppDetail(app.slug, isFailed && !readOnly ? 'logs' : 'configs')}>
@@ -3236,11 +3259,12 @@ export function AppsPanel({
       )
     }
 
-    const tone = jobStatusTone(detailApp.status, locale)
     const readOnly = detailApp.can_manage !== true
     const lastHealthCheck = detailHealthCheck?.slug === detailApp.slug ? detailHealthCheck : null
     const runtimeLogFailure = detectRuntimeLogFailure(detailLogsData.runtime)
-    const unhealthy = detailApp.status === 'failed' || detailApp.status === 'unhealthy' || Boolean(runtimeLogFailure)
+    const detailRestarting = detailApp.status === 'restarting' || (runtimeSlug === detailApp.slug && (runtimeSubmitting || runtimeOperationBusy(runtimeOperation)))
+    const tone = jobStatusTone(detailRestarting ? 'restarting' : detailApp.status, locale)
+    const unhealthy = !detailRestarting && (detailApp.status === 'failed' || detailApp.status === 'unhealthy' || Boolean(runtimeLogFailure))
     const repairJob = !readOnly && detailLogsData.requestId
       ? [...jobs, ...(linkedJob ? [linkedJob] : [])].find(job => job.slug === detailApp.slug &&
         job.requestId === detailLogsData.requestId && canRepairDeployment(job))
@@ -3310,7 +3334,10 @@ export function AppsPanel({
               <strong style={{ fontSize: 15, color: '#0f172a' }}>{detailApp.name}</strong>
               <span className="oa-code">{detailApp.slug}</span>
               {detailApp.current_version ? <span className="oa-pill oa-pill-accent">v{detailApp.current_version}</span> : null}
-              <span className={`oa-pill ${tone.pillClass}`}>
+              <span
+                className={`oa-pill ${tone.pillClass}`}
+                title={detailRestarting ? (runtimeOperation?.message || t("apps.restarting")) : undefined}
+              >
                 {tone.spinning && <span className="oa-dot oa-pulse" />}
                 {tone.text}
               </span>
@@ -3320,7 +3347,7 @@ export function AppsPanel({
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {!readOnly && (detailApp.current_version ?? 0) > 0 && api.appRuntimeStatus && api.appRuntimeChange && (
-              <button type="button" className="oa-btn oa-btn-sm" onClick={() => openRuntimePanel(detailApp, true)}>{t("apps.restart")}</button>
+              <button type="button" className="oa-btn oa-btn-sm" disabled={detailRestarting || runtimeSubmitting} onClick={() => setRestartConfirmApp(detailApp)}>{t("apps.restart")}</button>
             )}
             <button
               type="button"
@@ -3394,6 +3421,30 @@ export function AppsPanel({
               </button>
             ) : undefined}
           />
+
+          {!detailRestarting && runtimeOperation && runtimeOperation.state !== 'succeeded' && (
+            <div className="oa-alert oa-alert-warn" role="status" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <AppIcon name="warning" size={16} />
+                <span>{runtimeOperation.message}</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                {!readOnly && runtimeOperationNeedsCheck(runtimeOperation) && (
+                  <button
+                    type="button"
+                    className="oa-btn oa-btn-xs"
+                    disabled={runtimeSubmitting}
+                    onClick={() => void submitRuntimeChange(detailApp, { kind: 'recheck', operation_id: runtimeOperation.id })}
+                  >
+                    重新检查
+                  </button>
+                )}
+                <button type="button" className="oa-btn oa-btn-xs" onClick={() => void refreshDetailLogs(true)}>
+                  {t("apps.viewLogs")}
+                </button>
+              </div>
+            </div>
+          )}
 
           {unhealthy && (
             <div className="oa-alert oa-alert-danger" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
@@ -4177,37 +4228,29 @@ export function AppsPanel({
           }}
         />
       )}
-      {runtimePanel && (
+      {restartConfirmApp && (
         <div className="oa-runtime-backdrop">
           <section className="oa-form-card oa-runtime-panel" role="dialog" aria-modal="true" aria-labelledby={`${formId}-runtime-title`}
-            onKeyDown={event => { if (event.key === 'Escape') setRuntimePanel(null) }}>
+            onKeyDown={event => { if (event.key === 'Escape') setRestartConfirmApp(null) }}>
             <div className="oa-runtime-toolbar">
-              <strong id={`${formId}-runtime-title`}>{runtimePanel.app.name} · 运行状态</strong>
-              <button type="button" autoFocus className="oa-btn oa-btn-xs" onClick={() => setRuntimePanel(null)}>关闭状态</button>
+              <strong id={`${formId}-runtime-title`}>{restartConfirmApp.name} · {t("apps.restart")}</strong>
             </div>
-            {runtimeSubmitting && <div role="status"><span className="oa-dot oa-pulse" /> 正在提交操作…</div>}
-            {!runtimeSubmitting && !runtimeStatus && !currentRuntimeError && <div role="status"><span className="oa-dot oa-pulse" /> 正在读取操作状态…</div>}
-            {!runtimeSubmitting && runtimeOperation && <div role="status" className={`oa-alert ${runtimeOperation.state === 'succeeded' ? 'oa-alert-ok' : 'oa-alert-warn'}`}>
-              {runtimeOperationBusy(runtimeOperation) && <span className="oa-dot oa-pulse" />}
-              {runtimeOperation.message}
-            </div>}
-            {currentRuntimeError && <div role="alert" className="oa-alert oa-alert-danger">{currentRuntimeError}</div>}
-            {runtimePanel.confirmRestart && runtimeStatus && !runtimeOperationBusy(runtimeOperation) &&
-              !runtimeOperationNeedsCheck(runtimeOperation) && <div className="oa-hint">重启期间，应用访问可能短暂中断。</div>}
+            <div className="oa-hint">重启期间，应用访问可能短暂中断。</div>
             <div className="oa-runtime-actions">
-              {runtimePanel.confirmRestart && runtimeStatus && !runtimeOperationBusy(runtimeOperation) &&
-                runtimeOperation?.state !== 'unknown' && runtimeOperation?.state !== 'recovery_unknown' && (
-                <button type="button" className="oa-btn oa-btn-primary" disabled={runtimeSubmitting}
-                  onClick={() => void submitRuntimeChange(runtimePanel.app, { kind: 'restart' })}>确认重启</button>
-              )}
-              {runtimeOperation && runtimeOperationNeedsCheck(runtimeOperation) && <button type="button" className="oa-btn" disabled={runtimeSubmitting}
-                onClick={() => void submitRuntimeChange(runtimePanel.app, { kind: 'recheck', operation_id: runtimeOperation.id })}>重新检查</button>}
-              {currentRuntimeError && <button type="button" className="oa-btn" onClick={() => setRuntimeRefresh(value => value + 1)}>刷新状态</button>}
-              {runtimeOperation && <button type="button" className="oa-btn" onClick={() => {
-                const slug = runtimePanel.app.slug
-                setRuntimePanel(null)
-                void openAppDetail(slug, 'logs')
-              }}>查看日志</button>}
+              <button type="button" className="oa-btn" onClick={() => setRestartConfirmApp(null)}>{t("common.cancel")}</button>
+              <button
+                type="button"
+                autoFocus
+                className="oa-btn oa-btn-primary"
+                disabled={runtimeSubmitting}
+                onClick={() => {
+                  const target = restartConfirmApp
+                  setRestartConfirmApp(null)
+                  void submitRuntimeChange(target, { kind: 'restart' })
+                }}
+              >
+                确认重启
+              </button>
             </div>
           </section>
         </div>
