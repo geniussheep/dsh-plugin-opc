@@ -9,6 +9,7 @@ import { parseArgs } from 'node:util'
 const root = fileURLToPath(new URL('../', import.meta.url))
 const officialRegistry = 'https://registry.npmjs.org/'
 const name = 'dsh-plugin-opc'
+const mirrorSyncUrl = new URL(`${name}/sync`, 'https://registry-direct.npmmirror.com/')
 const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u
 const releaseFiles = ['package.json', 'package-lock.json', 'lib/index.js', 'lib/client.js']
 const defaultArchiveDirectory = join(root, 'node_modules', '.cache', 'opc-npm-releases')
@@ -310,6 +311,18 @@ function syncRelease(config, version, base, commit) {
   if (tag) console.log(`Git Tag ${tag.tag} 已${config.pushTag ? '推送' : '创建到本地'}。`)
 }
 
+async function syncNpmMirror(config) {
+  if (config.registry !== officialRegistry) return
+  try {
+    const response = await fetch(mirrorSyncUrl, { method: 'PUT', signal: AbortSignal.timeout(15_000) })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    console.log(`已触发国内镜像同步：${mirrorSyncUrl.href}`)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    console.error(`触发国内镜像同步失败（${reason}），不影响本次 npm 发布，可稍后手动执行：curl -X PUT ${mirrorSyncUrl.href}`)
+  }
+}
+
 async function main() {
   const config = parseOptions()
   let mode = config.action
@@ -408,6 +421,7 @@ async function main() {
   await verifyPublished(config, version, archive.integrity)
   console.log(`已验证 ${name}@${version} 为 npm ${config.npmTag}，公开安装包完整性一致。`)
   syncRelease(config, version, base, commit)
+  await syncNpmMirror(config)
 }
 
 try {
