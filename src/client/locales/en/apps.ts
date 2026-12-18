@@ -287,6 +287,7 @@ export const apps = {
   "apps.discovery.mbTablesRows": " ({mb} MB · {tables} tables · {rows} rows)",
   "apps.discovery.adaptations": "Adaptations",
   "apps.running": "Running",
+  "apps.restarting": "Restarting",
   "apps.deploymentVerified": "Deployment verified",
   "apps.awaitingPageVerify": "Awaiting Page Verify",
   "apps.verifyFailed": "Verify Failed",

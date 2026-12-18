@@ -285,6 +285,7 @@ export const apps = {
   "apps.discovery.mbTablesRows": "（{mb} MB · {tables} 张表 · {rows} 条记录）",
   "apps.discovery.adaptations": "改造项",
   "apps.running": "运行中",
+  "apps.restarting": "重启中",
   "apps.deploymentVerified": "部署成功",
   "apps.awaitingPageVerify": "待确认页面可用",
   "apps.verifyFailed": "验证未通过",
