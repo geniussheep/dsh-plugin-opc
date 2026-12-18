@@ -1092,14 +1092,21 @@ export function AppsPanel({
   }, [contextId])
 
   useEffect(() => {
-    if (runtimeOperation?.state !== 'succeeded' || runtimeOperation.kind === 'restart' ||
+    if (runtimeOperation?.state !== 'succeeded' ||
         viewMode !== 'detail' || detailApp?.slug !== runtimeSlug ||
         refreshedRuntimeOperation.current === runtimeOperation.id) return
+    if (runtimeOperation.kind === 'restart') {
+      refreshedRuntimeOperation.current = runtimeOperation.id
+      void openAppDetail(runtimeSlug!, detailTab, true)
+      void loadWorkspaceData(true)
+      return
+    }
     refreshedRuntimeOperation.current = runtimeOperation.id
     if (runtimeStatus?.config_revision !== (versions.find(version => version.is_active)?.config_revision ?? '')) {
       void openAppDetail(runtimeSlug!, 'configs', true)
+      void loadWorkspaceData(true)
     }
-  }, [runtimeOperation, runtimeStatus, viewMode, detailApp?.slug, runtimeSlug, versions, openAppDetail])
+  }, [runtimeOperation, runtimeStatus, viewMode, detailApp?.slug, detailTab, runtimeSlug, versions, openAppDetail, loadWorkspaceData])
 
   const openRuntimePanel = (app: RuntimeApp, confirmRestart: boolean) => {
     setRuntimeError(null)
