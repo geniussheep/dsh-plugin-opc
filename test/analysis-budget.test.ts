@@ -266,4 +266,24 @@ test('detectRuntimeLogFailure detects Spring Boot, Node, Python, and Go startup 
     detectRuntimeLogFailure("Error: Cannot find module 'jszip'") ?? '',
     /运行日志检测到启动或运行异常/,
   )
+  assert.equal(
+    detectRuntimeLogFailure([
+      'o.s.b.w.e.tomcat.GracefulShutdown : Commencing graceful shutdown',
+      'o.s.b.w.e.tomcat.GracefulShutdown : Graceful shutdown complete',
+      'Shutdown completed',
+      'Standard Commons Logging discovery in action with spring-jcl',
+      '  .   ____          _            __ _ _',
+      ' :: Spring Boot ::                (v3.2.0)',
+      'Tomcat started on port 8080',
+      'Started HrApplication in 5.4 seconds',
+    ].join('\n')),
+    undefined,
+  )
+  assert.match(
+    detectRuntimeLogFailure([
+      ' :: Spring Boot ::                (v3.2.0)',
+      'BeanCreationException: Error creating bean',
+    ].join('\n')) ?? '',
+    /运行日志检测到启动或运行异常/,
+  )
 })

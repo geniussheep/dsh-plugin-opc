@@ -1,6 +1,10 @@
 export function detectRuntimeLogFailure(runtimeLog?: string): string | undefined {
-  const tail = (runtimeLog ?? '').slice(-4000)
+  let tail = (runtimeLog ?? '').slice(-4000)
   if (!tail.trim()) return undefined
+  const startupMatches = [...tail.matchAll(/(?:^|\n)[^\n]*(?:Standard Commons Logging discovery|:: Spring Boot ::|Starting [A-Z]\w*Application|Uvicorn running on|Listening on http)/gi)]
+  if (startupMatches.length > 0) {
+    tail = tail.slice(startupMatches.at(-1)!.index)
+  }
   const springCrash = /APPLICATION FAILED TO START|Error starting ApplicationContext|BeanCreationException|UnsatisfiedDependencyException|SpringApplication\.lambda\$callRunners/i.test(tail)
   const gracefulCrash = /o\.s\.b\.w\.e\.tomcat\.GracefulShutdown|Commencing graceful shutdown/i.test(tail) &&
     /Exception|Error|Shutdown completed/i.test(tail)
