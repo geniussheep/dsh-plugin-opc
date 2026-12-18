@@ -7,23 +7,41 @@ export const viewerStyles = `
   overflow: hidden;
   background: #ffffff;
 }
+.kb-reader-root button,
+.kb-reader-root .badge {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .kb-reader-toolbar {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  flex-shrink: 0;
+}
+.kb-reader-header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  padding: 8px 14px 6px;
+}
+.kb-reader-action-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 14px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-  flex-wrap: wrap;
-  flex-shrink: 0;
+  flex-wrap: nowrap;
+  min-width: 0;
+  padding: 0 14px 8px;
 }
-.kb-reader-left {
+.kb-reader-actions-left,
+.kb-reader-actions-right {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
+  gap: 6px;
+  flex-shrink: 0;
 }
 .kb-reader-ext {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -34,9 +52,12 @@ export const viewerStyles = `
   background: #eff6ff;
   color: #1d4ed8;
   border: 1px solid #bfdbfe;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 .kb-reader-title {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
   font-weight: 600;
   color: #0f172a;
@@ -44,10 +65,11 @@ export const viewerStyles = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.kb-reader-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.kb-reader-space {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 .kb-mode-switch {
@@ -403,8 +425,9 @@ export const viewerStyles = `
   font-size: 12px;
 }
 .kb-fallback-banner {
-  padding: 8px 14px;
+  padding: 7px 14px;
   font-size: 12px;
+  line-height: 1.5;
   color: #92400e;
   background: #fffbeb;
   border-bottom: 1px solid #fde68a;
