@@ -17,13 +17,21 @@ function releaseFixture(t: TestContext) {
   const npm = join(root, 'npm.mjs')
   const preload = join(root, 'registry.mjs')
   const publishLog = join(root, 'published.txt')
+  const mirrorLog = join(root, 'mirror.txt')
   const archive = join(root, 'archives')
   writeFileSync(publishLog, '')
+  writeFileSync(mirrorLog, '')
   writeFileSync(metadata, JSON.stringify({ 'dist-tags': { latest: '0.1.84' }, versions: {} }))
   writeFileSync(preload, `
-    import { readFileSync } from 'node:fs'
-    globalThis.fetch = async url => {
-      if (url.pathname === '/archive.tgz') return new Response('release package')
+    import { appendFileSync, readFileSync } from 'node:fs'
+    globalThis.fetch = async (url, init) => {
+      const target = typeof url === 'string' ? new URL(url) : url
+      if (target.hostname === 'registry-direct.npmmirror.com' && target.pathname === '/dsh-plugin-opc/sync') {
+        appendFileSync(process.env.RELEASE_FIXTURE_MIRROR_LOG, (init?.method ?? 'GET') + ' ' + target.href + '\\n')
+        if (process.env.RELEASE_FIXTURE_MIRROR_FAIL === '1') return new Response('mirror error', { status: 502 })
+        return Response.json({ ok: true, id: 'sync-1' })
+      }
+      if (target.pathname === '/archive.tgz') return new Response('release package')
       const registry = JSON.parse(readFileSync(process.env.RELEASE_FIXTURE_METADATA, 'utf8'))
       if (process.env.RELEASE_FIXTURE_DELAY === '1') return Response.json({ 'dist-tags': { latest: '0.1.84' }, versions: {} })
       return Response.json(registry)
@@ -83,18 +91,19 @@ function releaseFixture(t: TestContext) {
   git('commit', '-am', 'Beta ready for release')
   git('push', 'origin', 'release')
 
-  function release(args: string[] = [], registryDelay = false) {
+  function release(args: string[] = [], registryDelay = false, mirrorFail = false) {
     return spawnSync(process.execPath, ['--import', preload, join(repo, 'scripts/release-npm.mjs'),
       '--pack-dir', archive, '--wait-seconds', '1', '--poll-seconds', '1', ...args], {
       cwd: repo,
       encoding: 'utf8',
       timeout: 10000,
       env: { ...process.env, npm_execpath: npm, RELEASE_FIXTURE_METADATA: metadata,
-        RELEASE_FIXTURE_PUBLISH_LOG: publishLog, RELEASE_FIXTURE_DELAY: registryDelay ? '1' : '0' },
+        RELEASE_FIXTURE_PUBLISH_LOG: publishLog, RELEASE_FIXTURE_DELAY: registryDelay ? '1' : '0',
+        RELEASE_FIXTURE_MIRROR_LOG: mirrorLog, RELEASE_FIXTURE_MIRROR_FAIL: mirrorFail ? '1' : '0' },
     })
   }
 
-  return { git, release, stable, published: () => readFileSync(publishLog, 'utf8').trim() }
+  return { git, release, stable, published: () => readFileSync(publishLog, 'utf8').trim(), mirrorSynced: () => readFileSync(mirrorLog, 'utf8').trim() }
 }
 
 test('the default publish fast-forwards release and pushes its version tag', t => {
@@ -105,6 +114,7 @@ test('the default publish fast-forwards release and pushes its version tag', t =
   const result = f.release()
   assert.equal(result.status, 0, result.stderr)
   assert.equal(f.published(), '0.1.85')
+  assert.equal(f.mirrorSynced(), 'PUT https://registry-direct.npmmirror.com/dsh-plugin-opc/sync')
   assert.equal(f.git('branch', '--show-current'), 'release')
   const commit = f.git('rev-parse', 'HEAD')
   assert.equal(f.git('ls-remote', 'origin', 'refs/heads/release'), `${commit}\trefs/heads/release`)
@@ -159,4 +169,13 @@ test('an unrelated local tag still blocks a rerun', t => {
   const result = f.release()
   assert.equal(result.status, 1)
   assert.match(result.stderr, /已存在并指向其他提交/u)
+})
+
+test('mirror sync failure warns without failing the release', t => {
+  const f = releaseFixture(t)
+  const result = f.release([], false, true)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(f.published(), '0.1.85')
+  assert.equal(f.mirrorSynced(), 'PUT https://registry-direct.npmmirror.com/dsh-plugin-opc/sync')
+  assert.match(result.stderr, /registry-direct\.npmmirror\.com\/dsh-plugin-opc\/sync/u)
 })
