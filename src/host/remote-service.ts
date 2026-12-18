@@ -2,15 +2,19 @@ import type { RequestApproval } from './mcp.ts'
 import { ManagedMcpMounts, mcpMountName } from './mcp-mount.ts'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import open from 'open'
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { OpcCore } from './core.ts'
 import { contextId, OpcError } from './context.ts'
 import { AppDelivery } from './app-delivery.ts'
 import { OpcConfigStore } from './opc-config.ts'
+import { KnowledgePreviewServer } from './knowledge-preview-server.ts'
 
 const GUIDE_IMAGE_ALLOWLIST = new Set([
   '11-knowledge-search.jpg',
@@ -153,12 +157,15 @@ export class OpcRemoteService extends TypertRemoteService {
   private readonly delivery: AppDelivery
   private readonly configStore: OpcConfigStore
   private readonly host: Context
+  private readonly previewServer: KnowledgePreviewServer
   constructor(ctx: Context, options: { core: OpcCore; delivery: AppDelivery; configStore?: OpcConfigStore }) {
     super(ctx, 'opc')
     const { core, delivery, configStore } = options
     this.host = ctx
     this.core = core
     this.delivery = delivery
+    this.previewServer = new KnowledgePreviewServer(() => this.core.auth.http.base.href, () => this.core.auth.token())
+    ctx.effect(() => () => { void this.previewServer.dispose() })
     this.configStore = configStore ?? new OpcConfigStore(delivery.home, {
       platformBaseUrl: core.auth.http.base.href,
       ...delivery.getOptions(),
@@ -511,6 +518,64 @@ export class OpcRemoteService extends TypertRemoteService {
   async readKnowledgeDocument(sessionId: string, knowledgeId: string, expectedContextId: string, tenantId: string): Promise<string> {
     this.core.auth.contexts.capture(expectedContextId)
     return JSON.stringify(await this.core.read(`preview:${sessionId}`, 'preview', knowledgeId, tenantId || undefined))
+  }
+  @Remote
+  async getKnowledgePreviewInfo(sessionId: string, knowledgeId: string, expectedContextId: string, tenantId: string): Promise<string> {
+    this.core.auth.contexts.capture(expectedContextId)
+    const result = await this.core.read(`preview:${sessionId}`, 'preview', knowledgeId, tenantId || undefined) as {
+      tenant_id?: string
+      source_tenant?: string
+      data?: {
+        title?: string
+        file_name?: string
+        file_type?: string
+        knowledge_base_id?: string
+        content?: string
+      }
+    }
+    const data = result.data ?? {}
+    const resolvedTenant = String(result.tenant_id ?? tenantId ?? '')
+    const kbId = String(data.knowledge_base_id ?? '')
+    const title = String(data.title ?? data.file_name ?? knowledgeId)
+    const filename = String(data.file_name ?? title)
+    const ext = String(data.file_type ?? '').replace(/^\./, '').toLowerCase()
+    await this.previewServer.ensureStarted()
+    return JSON.stringify({
+      knowledgeId,
+      knowledgeBaseId: kbId,
+      tenantId: resolvedTenant,
+      title,
+      filename,
+      ext,
+      content: typeof data.content === 'string' ? data.content : '',
+      previewUrl: this.previewServer.previewUrl(knowledgeId, resolvedTenant),
+      fileProxyBaseUrl: kbId ? this.previewServer.fileProxyBaseUrl(kbId, resolvedTenant) : '',
+    })
+  }
+  @Remote
+  async openKnowledgeNative(sessionId: string, knowledgeId: string, expectedContextId: string, tenantId: string): Promise<string> {
+    const captured = this.core.auth.contexts.capture(expectedContextId)
+    const result = await this.core.read(`preview:${sessionId}`, 'preview', knowledgeId, tenantId || undefined) as {
+      tenant_id?: string
+      data?: { title?: string; file_name?: string; file_type?: string }
+    }
+    const resolvedTenant = String(result.tenant_id ?? tenantId ?? '')
+    const token = await this.core.auth.token()
+    captured.assertCurrent()
+    const base = this.core.auth.http.base.href.replace(/\/+$/, '')
+    const url = `${base}/integration/v1/knowledge/${encodeURIComponent(knowledgeId)}/preview${resolvedTenant ? `?tenant=${encodeURIComponent(resolvedTenant)}` : ''}`
+    const resp = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: captured.signal })
+    if (!resp.ok) throw new OpcError('KNOWLEDGE_CONTENT_UNAVAILABLE', `无法下载原文件（HTTP ${resp.status}）`)
+    const bytes = Buffer.from(await resp.arrayBuffer())
+    const rawName = result.data?.file_name || result.data?.title || `${knowledgeId}.${result.data?.file_type || 'bin'}`
+    const safeName = basename(rawName).replace(/[\\/:*?"<>|]/g, '_') || `${knowledgeId}.bin`
+    const safeId = knowledgeId.replace(/[^a-zA-Z0-9_-]/g, '_')
+    const dir = join(tmpdir(), 'opc-knowledge-preview', safeId)
+    await mkdir(dir, { recursive: true })
+    const filePath = join(dir, safeName)
+    await writeFile(filePath, bytes)
+    await open(filePath)
+    return JSON.stringify({ opened: true, path: filePath })
   }
   @Remote
   async listMcpServices(): Promise<string> {

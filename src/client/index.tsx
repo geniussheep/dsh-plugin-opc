@@ -144,6 +144,8 @@ function registerPanels(ctx: Context): void {
     setPinnedKnowledgeScope: (...args) => unwrap(wire.setPinnedKnowledgeScope(...args)),
     searchKnowledge: (...args) => unwrap(wire.searchKnowledge(...args)),
     readKnowledgeDocument: (...args) => unwrap(wire.readKnowledgeDocument(...args)),
+    getKnowledgePreviewInfo: (...args) => unwrap(wire.getKnowledgePreviewInfo!(...args)),
+    openKnowledgeNative: (...args) => unwrap(wire.openKnowledgeNative!(...args)),
     mountMcpService: (...args) => unwrap(wire.mountMcpService(...args)),
     unmountMcpService: (...args) => unwrap(wire.unmountMcpService(...args)),
     listMcpServices: () => unwrap(wire.listMcpServices()),

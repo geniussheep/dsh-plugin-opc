@@ -14,6 +14,8 @@ import { WorkbenchHome, WorkbenchNavigation, type PanelKind } from './Workbench.
 import { setWorkbenchName } from './workbench-name.ts'
 import { OpcIcon } from './branding.tsx'
 import { workbenchStyles } from './workbenchStyles.ts'
+import { KnowledgeDocumentViewer, type ActiveKnowledgeDoc } from './knowledge-viewer/KnowledgeDocumentViewer.tsx'
+import { viewerStyles } from './knowledge-viewer/viewerStyles.ts'
 
 const css = `
 .opc-panel {
@@ -1074,6 +1076,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
   }
   const [items, setItems] = useState<Resource[]>([]), [hits, setHits] = useState<Record<string, unknown>[]>([])
   const [kb, setKb] = useState(''), [doc, setDoc] = useState(''), [docTitle, setDocTitle] = useState(''), [filter, setFilter] = useState('all')
+  const [activeDoc, setActiveDoc] = useState<ActiveKnowledgeDoc | null>(null)
   const [services, setServices] = useState<Record<string, unknown>[]>([])
   const [appsRefreshTrigger, setAppsRefreshTrigger] = useState(0)
   const [showSettings, setShowSettings] = useState(false)
@@ -1170,9 +1173,48 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
   }, [api, kind, q])
 
   useEffect(() => {
-    epoch.current++; setItems([]); setKnowledgeFilter('all'); setIncludesSharedKnowledge(null); setHits([]); setDoc(''); setDocTitle(''); setServices([]); setKb(''); setDocQuery(''); setHasSearchedDoc(false); setMcpSearch(''); setMcpFilter('all'); setSelectedMcpServiceKey(null); setListPage(1); setFilter('all'); setBusy(false); setError('')
+    epoch.current++; setItems([]); setKnowledgeFilter('all'); setIncludesSharedKnowledge(null); setHits([]); setDoc(''); setDocTitle(''); setActiveDoc(null); setServices([]); setKb(''); setDocQuery(''); setHasSearchedDoc(false); setMcpSearch(''); setMcpFilter('all'); setSelectedMcpServiceKey(null); setListPage(1); setFilter('all'); setBusy(false); setError('')
     if (state.signedIn) void run(load)
   }, [state.context?.contextId, sessionId, kind])
+
+  const openKnowledgeDoc = useCallback(async (
+    knowledgeId: string,
+    contextId: string,
+    tenantId: string,
+    fallbackTitle = '',
+    spaceLabel?: string,
+  ): Promise<ActiveKnowledgeDoc> => {
+    if (api.getKnowledgePreviewInfo) {
+      const info = JSON.parse(await api.getKnowledgePreviewInfo(sessionId, knowledgeId, contextId, tenantId)) as ActiveKnowledgeDoc
+      return {
+        ...info,
+        title: info.title || fallbackTitle || knowledgeId,
+        filename: info.filename || info.title || fallbackTitle || knowledgeId,
+        spaceLabel: spaceLabel || info.spaceLabel,
+      }
+    }
+    const result = JSON.parse(await api.readKnowledgeDocument(sessionId, knowledgeId, contextId, tenantId)) as {
+      title?: unknown
+      tenant_id?: unknown
+      data?: { title?: unknown; file_name?: unknown; file_type?: unknown; knowledge_base_id?: unknown; content?: unknown }
+    }
+    const title = typeof result.data?.title === 'string'
+      ? result.data.title
+      : typeof result.title === 'string'
+        ? result.title
+        : fallbackTitle
+    const filename = typeof result.data?.file_name === 'string' ? result.data.file_name : title
+    return {
+      knowledgeId,
+      knowledgeBaseId: typeof result.data?.knowledge_base_id === 'string' ? result.data.knowledge_base_id : undefined,
+      tenantId: typeof result.tenant_id === 'string' ? result.tenant_id : tenantId,
+      title,
+      filename,
+      ext: typeof result.data?.file_type === 'string' ? result.data.file_type : '',
+      content: typeof result.data?.content === 'string' ? result.data.content : '',
+      spaceLabel,
+    }
+  }, [api, sessionId])
 
   useEffect(() => {
     if (!requestedKnowledge || !state.signedIn || !state.context) return
@@ -1189,23 +1231,13 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
     const contextId = state.context.contextId
     const version = epoch.current
     void run(async () => {
-      const result = JSON.parse(await api.readKnowledgeDocument(
-        sessionId,
-        requestedKnowledge.knowledgeId,
-        contextId,
-        requestedKnowledge.tenantId ?? '',
-      )) as { title?: unknown; data?: { title?: unknown; content?: unknown } }
+      const opened = await openKnowledgeDoc(requestedKnowledge.knowledgeId, contextId, requestedKnowledge.tenantId ?? '')
       if (version !== epoch.current) return
-      const content = typeof result.data?.content === 'string' ? result.data.content : ''
-      const title = typeof result.data?.title === 'string'
-        ? result.data.title
-        : typeof result.title === 'string'
-          ? result.title
-          : ''
-      setDocTitle(title)
-      setDoc(content)
+      setDocTitle(opened.title)
+      setDoc(opened.content)
+      setActiveDoc(opened)
     })
-  }, [requestedKnowledge, navigationRevision, state.signedIn, state.context, sessionId, kind, api, selectPage, run])
+  }, [requestedKnowledge, navigationRevision, state.signedIn, state.context, sessionId, kind, openKnowledgeDoc, selectPage, run])
 
   useEffect(() => {
     if (state.signedIn && kind === 'apps') {
@@ -1233,7 +1265,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
     || Boolean((globalThis as { __WORKOPC_OWNED_LAUNCHER__?: boolean }).__WORKOPC_OWNED_LAUNCHER__)
 
   return <section className="opc-panel">
-    <style>{css + workbenchStyles + paginationStyles + mcpDetailStyles}</style>
+    <style>{css + workbenchStyles + paginationStyles + mcpDetailStyles + viewerStyles}</style>
     <header className="opc-header-bar">
       <WorkbenchNavigation kind={kind} onSelect={choosePage} />
       <div className="header-actions">
@@ -1353,7 +1385,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
           )}
         </div>
       </div>
-    ) : <main className={kind === 'apps' ? 'opc-panel-main opc-panel-main-apps' : 'opc-panel-main'}>
+    ) : <main className={kind === 'apps' || (kind === 'knowledge' && activeDoc) ? 'opc-panel-main opc-panel-main-apps' : 'opc-panel-main'}>
       {kind === 'home' && <WorkbenchHome onSelect={choosePage} api={api} visible={visible} onOpenPluginDetail={onOpenPluginDetail} />}
       {/* Apps View */}
       {appsOpened && appContextId && (
@@ -1372,7 +1404,17 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
       )}
 
       {/* Knowledge Base View - 方案二：双Tab独立微型栏 */}
-      {kind === 'knowledge' && <>
+      {kind === 'knowledge' && activeDoc && (
+        <KnowledgeDocumentViewer
+          doc={activeDoc}
+          onClose={() => { setActiveDoc(null); setDoc(''); setDocTitle('') }}
+          onOpenNative={api.openKnowledgeNative ? async () => {
+            await api.openKnowledgeNative!(sessionId, activeDoc.knowledgeId, context.contextId, activeDoc.tenantId)
+          } : undefined}
+        />
+      )}
+
+      {kind === 'knowledge' && !activeDoc && <>
         {/* Tab Header */}
         <div className="s2-kb-tabs">
           <button
@@ -1519,10 +1561,17 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                     style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 600, color: '#2563eb', cursor: 'pointer' }}
                     onClick={action(async () => {
                       const version = epoch.current
-                      const result = JSON.parse(await api.readKnowledgeDocument(sessionId, String(hit.knowledge_id), context.contextId, hitTenant))
+                      const opened = await openKnowledgeDoc(
+                        String(hit.knowledge_id),
+                        context.contextId,
+                        hitTenant,
+                        typeof hit.title === 'string' ? hit.title : '',
+                        hitInfo.ownerName || undefined,
+                      )
                       if (version === epoch.current) {
-                        setDocTitle(typeof hit.title === 'string' ? hit.title : '')
-                        setDoc(result.data?.content ?? '')
+                        setDocTitle(opened.title)
+                        setDoc(opened.content)
+                        setActiveDoc(opened)
                       }
                     })}
                   >
