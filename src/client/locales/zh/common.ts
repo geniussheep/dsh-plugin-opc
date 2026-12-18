@@ -4,6 +4,7 @@ export const common = {
   "common.module.mcp": "OPC MCP",
   "common.module.apps": "OPC 应用",
   "common.close": "关闭",
+  "common.cancel": "取消",
   "common.recommended": "推荐",
   "common.required": "必填",
   "common.refresh": "刷新",
