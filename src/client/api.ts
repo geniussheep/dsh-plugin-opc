@@ -398,6 +398,8 @@ export interface OpcApi {
   setPinnedKnowledgeScope(session: string, kb: string | null, context: string, tenantId: string): Promise<void>
   searchKnowledge(session: string, query: string, kb: string, context: string, tenantId: string): Promise<string>
   readKnowledgeDocument(session: string, id: string, context: string, tenantId: string): Promise<string>
+  getKnowledgePreviewInfo?(session: string, id: string, context: string, tenantId: string): Promise<string>
+  openKnowledgeNative?(session: string, id: string, context: string, tenantId: string): Promise<string>
   invokeMcpTool(service: string, tool: string, argumentsJson: string, contextId: string, tenantId: string): Promise<string>
   decideDebugInvocation(id: string, allowed: boolean, contextId: string): Promise<void>
   mountMcpService(service: string, context: string, tenantId: string): Promise<void>
