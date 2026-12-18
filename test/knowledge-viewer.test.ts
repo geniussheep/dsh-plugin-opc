@@ -4,9 +4,11 @@ import { createServer } from 'node:http'
 import { zipSync, strToU8 } from 'fflate'
 import { KnowledgePreviewServer } from '../src/host/knowledge-preview-server.ts'
 import {
+  dedupeKnowledgeHits,
   detectViewerKind,
   extractMhtmlHtml,
   extractXmindOutline,
+  formatKnowledgeSnippet,
   normalizeMarkdownForDisplay,
   rewriteKnowledgeImageUrl,
 } from '../src/client/knowledge-viewer/format-router.ts'
@@ -156,4 +158,36 @@ test('KnowledgePreviewServer proxies /preview with Range and /kb-file with auth 
     await previewServer.dispose()
     await new Promise<void>(resolve => upstream.close(() => resolve()))
   }
+})
+
+test('dedupeKnowledgeHits keeps highest-score hit per document while preserving order and distinct tenants', () => {
+  const hits = [
+    { knowledge_id: 'doc-1', tenant_id: '1001', score: 0.88, snippet: 'low' },
+    { knowledge_id: 'doc-2', tenant_id: '1001', score: 0.95, snippet: 'second' },
+    { knowledge_id: 'doc-1', tenant_id: '1001', score: 0.99, snippet: 'high' },
+    { knowledge_id: 'doc-1', tenant_id: '2002', score: 0.91, snippet: 'other-tenant' },
+    { tenant_id: '1001', score: 0.5, snippet: 'missing-id-1' },
+    { tenant_id: '1001', score: 0.6, snippet: 'missing-id-2' },
+  ]
+  const deduped = dedupeKnowledgeHits(hits)
+  assert.equal(deduped.length, 5)
+  assert.equal(deduped[0].snippet, 'high')
+  assert.equal(deduped[0].score, 0.99)
+  assert.equal(deduped[1].knowledge_id, 'doc-2')
+  assert.equal(deduped[2].tenant_id, '2002')
+  assert.equal(deduped[3].snippet, 'missing-id-1')
+  assert.equal(deduped[4].snippet, 'missing-id-2')
+})
+
+test('formatKnowledgeSnippet strips markdown table pipes, divider rows, and formatting noise', () => {
+  const raw = '| 客户合作与回款全周期 SOP 1.0 版 | | | |\n| --- | --- | --- | --- |\n| **预开发票策略** | 按照财务《开票指引》申请 |\n## 标题\n![图](a.png) [详情](https://x.test)'
+  const out = formatKnowledgeSnippet(raw)
+  assert.ok(!out.includes('|'))
+  assert.ok(!out.includes('---'))
+  assert.ok(!out.includes('**'))
+  assert.ok(!out.includes('##'))
+  assert.ok(!out.includes('\n'))
+  assert.ok(out.includes('客户合作与回款全周期 SOP 1.0 版 预开发票策略 按照财务《开票指引》申请'))
+  assert.ok(out.includes('标题 图 详情'))
+  assert.equal(formatKnowledgeSnippet(''), '')
 })

@@ -181,3 +181,42 @@ export function extractMhtmlHtml(raw: string): string {
   }
   return raw
 }
+
+export function dedupeKnowledgeHits<T extends Record<string, unknown>>(hits: T[]): T[] {
+  const out: T[] = []
+  const indexByKey = new Map<string, number>()
+  for (const hit of hits) {
+    const id = String(hit.knowledge_id ?? '').trim()
+    if (!id) {
+      out.push(hit)
+      continue
+    }
+    const tenant = String(hit.tenant_id ?? hit.source_tenant ?? '').trim()
+    const key = `${tenant}:${id}`
+    const existingIdx = indexByKey.get(key)
+    if (existingIdx === undefined) {
+      indexByKey.set(key, out.length)
+      out.push(hit)
+      continue
+    }
+    const prevScore = typeof out[existingIdx].score === 'number' ? (out[existingIdx].score as number) : -Infinity
+    const nextScore = typeof hit.score === 'number' ? (hit.score as number) : -Infinity
+    if (nextScore > prevScore) {
+      out[existingIdx] = hit
+    }
+  }
+  return out
+}
+
+export function formatKnowledgeSnippet(raw: string): string {
+  if (!raw) return ''
+  return raw
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, ' $1 ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, ' $1 ')
+    .replace(/(?:\|\s*:?-{2,}:?\s*)+\|?/g, ' ')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/\|/g, ' ')
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
