@@ -6,6 +6,7 @@ export const common = {
   "common.module.mcp": "OPC MCP",
   "common.module.apps": "OPC Apps",
   "common.close": "Close",
+  "common.cancel": "Cancel",
   "common.recommended": "Recommended",
   "common.required": "Required",
   "common.refresh": "Refresh",

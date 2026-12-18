@@ -111,6 +111,8 @@ test('restart shows inline restarting status without blocking modal and returns 
   await page.getByText('运行中', { exact: true }).waitFor()
 
   await page.getByRole('button', { name: '重启应用', exact: true }).click()
+  await page.getByRole('button', { name: '取消', exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'common.cancel', exact: true }).count(), 0)
   await page.getByRole('button', { name: '确认重启', exact: true }).click()
 
   assert.equal(await page.getByRole('button', { name: '关闭状态', exact: true }).count(), 0)
