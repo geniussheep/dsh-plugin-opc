@@ -1077,6 +1077,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
   const [items, setItems] = useState<Resource[]>([]), [hits, setHits] = useState<Record<string, unknown>[]>([])
   const [kb, setKb] = useState(''), [doc, setDoc] = useState(''), [docTitle, setDocTitle] = useState(''), [filter, setFilter] = useState('all')
   const [activeDoc, setActiveDoc] = useState<ActiveKnowledgeDoc | null>(null)
+  const docOpenSeq = useRef(0)
   const [services, setServices] = useState<Record<string, unknown>[]>([])
   const [appsRefreshTrigger, setAppsRefreshTrigger] = useState(0)
   const [showSettings, setShowSettings] = useState(false)
@@ -1220,6 +1221,42 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
     }
   }, [api, sessionId])
 
+  const startOpenKnowledgeDoc = useCallback(async (
+    knowledgeId: string,
+    contextId: string,
+    tenantId: string,
+    fallbackTitle = '',
+    spaceLabel?: string,
+  ) => {
+    const seq = ++docOpenSeq.current
+    const version = epoch.current
+    const placeholder: ActiveKnowledgeDoc = {
+      knowledgeId,
+      tenantId,
+      title: fallbackTitle || knowledgeId,
+      filename: fallbackTitle || knowledgeId,
+      ext: '',
+      content: '',
+      spaceLabel,
+      loading: true,
+    }
+    setActiveDoc(placeholder)
+    try {
+      const opened = await openKnowledgeDoc(knowledgeId, contextId, tenantId, fallbackTitle, spaceLabel)
+      if (seq !== docOpenSeq.current || version !== epoch.current) return
+      setDocTitle(opened.title)
+      setDoc(opened.content)
+      setActiveDoc(opened)
+    } catch (err) {
+      if (seq !== docOpenSeq.current || version !== epoch.current) return
+      setActiveDoc({
+        ...placeholder,
+        loading: false,
+        loadError: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }, [openKnowledgeDoc])
+
   useEffect(() => {
     if (!requestedKnowledge || !state.signedIn || !state.context) return
     const key = `${navigationRevision}:${requestedKnowledge.knowledgeId}:${requestedKnowledge.tenantId ?? ''}:${requestedKnowledge.knowledgeBaseId ?? ''}`
@@ -1233,15 +1270,8 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
       setKb(`${requestedKnowledge.tenantId}::${requestedKnowledge.knowledgeBaseId}`)
     }
     const contextId = state.context.contextId
-    const version = epoch.current
-    void run(async () => {
-      const opened = await openKnowledgeDoc(requestedKnowledge.knowledgeId, contextId, requestedKnowledge.tenantId ?? '')
-      if (version !== epoch.current) return
-      setDocTitle(opened.title)
-      setDoc(opened.content)
-      setActiveDoc(opened)
-    })
-  }, [requestedKnowledge, navigationRevision, state.signedIn, state.context, sessionId, kind, openKnowledgeDoc, selectPage, run])
+    void startOpenKnowledgeDoc(requestedKnowledge.knowledgeId, contextId, requestedKnowledge.tenantId ?? '')
+  }, [requestedKnowledge, navigationRevision, state.signedIn, state.context, sessionId, kind, startOpenKnowledgeDoc, selectPage])
 
   useEffect(() => {
     if (state.signedIn && kind === 'apps') {
@@ -1411,7 +1441,14 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
       {kind === 'knowledge' && activeDoc && (
         <KnowledgeDocumentViewer
           doc={activeDoc}
-          onClose={() => { setActiveDoc(null); setDoc(''); setDocTitle('') }}
+          onClose={() => { docOpenSeq.current++; setActiveDoc(null); setDoc(''); setDocTitle('') }}
+          onRetry={() => void startOpenKnowledgeDoc(
+            activeDoc.knowledgeId,
+            context.contextId,
+            activeDoc.tenantId,
+            activeDoc.title,
+            activeDoc.spaceLabel,
+          )}
           onOpenNative={api.openKnowledgeNative ? async () => {
             await api.openKnowledgeNative!(sessionId, activeDoc.knowledgeId, context.contextId, activeDoc.tenantId)
           } : undefined}
@@ -1540,21 +1577,15 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                     <button
                       style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 600, color: '#2563eb', cursor: 'pointer' }}
-                      onClick={action(async () => {
-                        const version = epoch.current
-                        const opened = await openKnowledgeDoc(
+                      onClick={() => {
+                        void startOpenKnowledgeDoc(
                           String(hit.knowledge_id),
                           context.contextId,
                           hitTenant,
                           typeof hit.title === 'string' ? hit.title : '',
                           hitInfo.ownerName || undefined,
                         )
-                        if (version === epoch.current) {
-                          setDocTitle(opened.title)
-                          setDoc(opened.content)
-                          setActiveDoc(opened)
-                        }
-                      })}
+                      }}
                     >
                       📖 {String(hit.title ?? hit.knowledge_id)}
                     </button>

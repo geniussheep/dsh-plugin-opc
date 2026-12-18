@@ -20,28 +20,34 @@ export interface ActiveKnowledgeDoc {
   previewUrl?: string
   fileProxyBaseUrl?: string
   spaceLabel?: string
+  loading?: boolean
+  loadError?: string
 }
 
 export function KnowledgeDocumentViewer({
   doc,
   onClose,
   onOpenNative,
+  onRetry,
 }: {
   doc: ActiveKnowledgeDoc
   onClose: () => void
   onOpenNative?: () => Promise<void> | void
+  onRetry?: () => void
 }) {
   const ext = useMemo(() => extractExt(doc.filename, doc.ext), [doc.filename, doc.ext])
   const kind = useMemo(() => detectViewerKind(doc.filename, doc.ext), [doc.filename, doc.ext])
-  const canPreviewOriginal = Boolean(doc.previewUrl) && kind !== 'fallback' && kind !== 'markdown'
+  const canPreviewOriginal = !doc.loading && !doc.loadError && Boolean(doc.previewUrl) && kind !== 'fallback' && kind !== 'markdown'
   const [mode, setMode] = useState<'preview' | 'parsed'>(canPreviewOriginal ? 'preview' : 'parsed')
   const [fallbackReason, setFallbackReason] = useState('')
+  const [nativeError, setNativeError] = useState('')
   const [copied, setCopied] = useState(false)
   const [openingNative, setOpeningNative] = useState(false)
 
   useEffect(() => {
     setMode(canPreviewOriginal ? 'preview' : 'parsed')
     setFallbackReason('')
+    setNativeError('')
     setCopied(false)
   }, [doc.knowledgeId, canPreviewOriginal])
 
@@ -61,8 +67,11 @@ export function KnowledgeDocumentViewer({
   const handleOpenNative = async () => {
     if (!onOpenNative || openingNative) return
     setOpeningNative(true)
+    setNativeError('')
     try {
       await onOpenNative()
+    } catch (err) {
+      setNativeError(err instanceof Error ? err.message : String(err))
     } finally {
       setOpeningNative(false)
     }
@@ -101,17 +110,23 @@ export function KnowledgeDocumentViewer({
             )}
           </div>
           <div className="kb-reader-actions-right">
-            <button type="button" className="btn-sm" onClick={() => void handleCopy()}>
+            <button type="button" className="btn-sm" disabled={Boolean(doc.loading || doc.loadError)} onClick={() => void handleCopy()}>
               {copied ? '已复制' : '复制'}
             </button>
             {onOpenNative && (
-              <button type="button" className="btn-sm" disabled={openingNative} onClick={() => void handleOpenNative()}>
+              <button type="button" className="btn-sm" disabled={Boolean(doc.loading || doc.loadError || openingNative)} onClick={() => void handleOpenNative()}>
                 {openingNative ? '打开中…' : '本机打开'}
               </button>
             )}
           </div>
         </div>
       </div>
+
+      {nativeError && (
+        <div className="kb-fallback-banner">
+          本机打开失败：{nativeError}
+        </div>
+      )}
 
       {fallbackReason && (
         <div className="kb-fallback-banner">
@@ -120,7 +135,21 @@ export function KnowledgeDocumentViewer({
       )}
 
       <div className="kb-reader-viewport">
-        {!showPreview ? (
+        {doc.loading ? (
+          <div className="kb-loading-center">
+            <div className="kb-spinner" aria-hidden="true" />
+            <div className="kb-loading-text">正在加载文档…</div>
+          </div>
+        ) : doc.loadError ? (
+          <div className="kb-loading-center">
+            <div className="kb-error-text">{doc.loadError}</div>
+            {onRetry && (
+              <button type="button" className="btn-sm kb-btn-active" onClick={onRetry}>
+                重试
+              </button>
+            )}
+          </div>
+        ) : !showPreview ? (
           <div className="kb-reader-scroll">
             <MarkdownViewer content={doc.content} fileProxyBaseUrl={doc.fileProxyBaseUrl} />
           </div>
