@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import type { AuthState, OpcApi, Resource } from './api.ts'
 import { AppsPanel } from './AppsPanel.tsx'
@@ -16,6 +16,7 @@ import { OpcIcon } from './branding.tsx'
 import { workbenchStyles } from './workbenchStyles.ts'
 import { KnowledgeDocumentViewer, type ActiveKnowledgeDoc } from './knowledge-viewer/KnowledgeDocumentViewer.tsx'
 import { viewerStyles } from './knowledge-viewer/viewerStyles.ts'
+import { dedupeKnowledgeHits, formatKnowledgeSnippet } from './knowledge-viewer/format-router.ts'
 
 const css = `
 .opc-panel {
@@ -1075,6 +1076,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
     if (searchKind) setQueries(previous => ({ ...previous, [searchKind]: value }))
   }
   const [items, setItems] = useState<Resource[]>([]), [hits, setHits] = useState<Record<string, unknown>[]>([])
+  const displayHits = useMemo(() => dedupeKnowledgeHits(hits), [hits])
   const [kb, setKb] = useState(''), [doc, setDoc] = useState(''), [docTitle, setDocTitle] = useState(''), [filter, setFilter] = useState('all')
   const [activeDoc, setActiveDoc] = useState<ActiveKnowledgeDoc | null>(null)
   const docOpenSeq = useRef(0)
@@ -1477,7 +1479,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
             }}
           >
             <AppIcon name="file" size={14} /><span>{t("panel.fullTextSearch")}</span>
-            {hits.length > 0 && <span className="badge badge-ok" style={{ fontSize: 10, padding: '1px 5px' }}>{hits.length}</span>}
+            {displayHits.length > 0 && <span className="badge badge-ok" style={{ fontSize: 10, padding: '1px 5px' }}>{displayHits.length}</span>}
           </button>
         </div>
 
@@ -1599,7 +1601,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
               <div className="kb-results-header">
                 <div className="kb-results-title">
                   <span>{t("panel.searchResults")}</span>
-                  <span className="badge badge-ok">{t("panel.snippets", { n: hits.length })}</span>
+                  <span className="badge badge-ok">{t("panel.snippets", { n: displayHits.length })}</span>
                 </div>
                 <button
                   type="button"
@@ -1609,7 +1611,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                   {t("panel.collapse")}
                 </button>
               </div>
-              {hits.map((hit, i) => {
+              {displayHits.map((hit, i) => {
                 const hitTenant = String(hit.tenant_id ?? hit.source_tenant ?? '')
                 const hitInfo = resolveSpaceInfo(
                   hitTenant,
@@ -1617,6 +1619,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                   typeof hit.source_tenant === 'string' ? hit.source_tenant : undefined,
                   typeof hit.source_tenant_name === 'string' ? hit.source_tenant_name : undefined,
                 )
+                const snippetText = formatKnowledgeSnippet(String(hit.snippet ?? hit.content ?? ''))
                 return (
                 <div key={String(hit.knowledge_id) + i} className="resource-card" style={{ marginBottom: 8, padding: 12 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -1639,9 +1642,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                       {typeof hit.score === 'number' && <span className="badge">{t("panel.score", { s: hit.score.toFixed(2) })}</span>}
                     </div>
                   </div>
-                  <p style={{ margin: '6px 0 0', fontSize: 12, color: '#64748b', lineHeight: 1.5 }}>
-                    {String(hit.snippet ?? hit.content ?? '')}
-                  </p>
+                  {snippetText && <p className="kb-hit-snippet">{snippetText}</p>}
                 </div>
                 )
               })}

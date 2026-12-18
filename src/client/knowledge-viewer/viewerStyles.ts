@@ -466,4 +466,15 @@ export const viewerStyles = `
   border-bottom: 1px solid #fde68a;
   flex-shrink: 0;
 }
+.kb-hit-snippet {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
 `
