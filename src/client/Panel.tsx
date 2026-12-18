@@ -1101,6 +1101,12 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
   const [mcpFilter, setMcpFilter] = useState<'all' | 'connected' | 'unmounted'>('all')
   const [selectedMcpServiceKey, setSelectedMcpServiceKey] = useState<string | null>(null)
   const [listPage, setListPage] = useState(1)
+  const [hitPage, setHitPage] = useState(1)
+  const [hitPageSize, setHitPageSize] = useState<number>(DEFAULT_PAGE_SIZE)
+  const updateHitPageSize = (size: number) => {
+    setHitPageSize(size)
+    setHitPage(1)
+  }
   const [listPageSizes, setListPageSizes] = useState<Record<'knowledge' | 'skills' | 'mcp', number>>({
     knowledge: DEFAULT_PAGE_SIZE,
     skills: DEFAULT_PAGE_SIZE,
@@ -1181,7 +1187,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
   }, [api, kind, q])
 
   useEffect(() => {
-    epoch.current++; setItems([]); setKnowledgeFilter('all'); setIncludesSharedKnowledge(null); setHits([]); setDoc(''); setDocTitle(''); setActiveDoc(null); setServices([]); setKb(''); setDocQuery(''); setHasSearchedDoc(false); setSearchingDoc(false); setMcpSearch(''); setMcpFilter('all'); setSelectedMcpServiceKey(null); setListPage(1); setFilter('all'); setBusy(false); setError('')
+    epoch.current++; setItems([]); setKnowledgeFilter('all'); setIncludesSharedKnowledge(null); setHits([]); setHitPage(1); setDoc(''); setDocTitle(''); setActiveDoc(null); setServices([]); setKb(''); setDocQuery(''); setHasSearchedDoc(false); setSearchingDoc(false); setMcpSearch(''); setMcpFilter('all'); setSelectedMcpServiceKey(null); setListPage(1); setFilter('all'); setBusy(false); setError('')
     if (state.signedIn) void run(load)
   }, [state.context?.contextId, sessionId, kind])
 
@@ -1504,6 +1510,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                   const result = JSON.parse(await api.searchKnowledge(sessionId, docQuery.trim(), selectedKb, context.contextId, selectedTenant))
                   if (version === epoch.current) {
                     setHits(result.results ?? [])
+                    setHitPage(1)
                     setHasSearchedDoc(true)
                   }
                 } finally {
@@ -1542,6 +1549,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                 onClick={() => {
                   setDocQuery('')
                   setHits([])
+                  setHitPage(1)
                   setDoc('')
                   setHasSearchedDoc(false)
                   setSearchingDoc(false)
@@ -1596,7 +1604,9 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
             </div>
           )}
 
-          {!searchingDoc && hits.length > 0 && (
+          {!searchingDoc && displayHits.length > 0 && (() => {
+            const { pageItems: pagedHits, currentPage: currentHitPage } = paginateItems(displayHits, hitPage, hitPageSize)
+            return (
             <div className="kb-results-card">
               <div className="kb-results-header">
                 <div className="kb-results-title">
@@ -1606,12 +1616,12 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                 <button
                   type="button"
                   className="btn-sm"
-                  onClick={() => { setHits([]); setDoc(''); setHasSearchedDoc(false) }}
+                  onClick={() => { setHits([]); setHitPage(1); setDoc(''); setHasSearchedDoc(false) }}
                 >
                   {t("panel.collapse")}
                 </button>
               </div>
-              {displayHits.map((hit, i) => {
+              {pagedHits.map((hit, i) => {
                 const hitTenant = String(hit.tenant_id ?? hit.source_tenant ?? '')
                 const hitInfo = resolveSpaceInfo(
                   hitTenant,
@@ -1621,7 +1631,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                 )
                 const snippetText = formatKnowledgeSnippet(String(hit.snippet ?? hit.content ?? ''))
                 return (
-                <div key={String(hit.knowledge_id) + i} className="resource-card" style={{ marginBottom: 8, padding: 12 }}>
+                <div key={`${hitTenant}:${String(hit.knowledge_id ?? '')}:${(currentHitPage - 1) * hitPageSize + i}`} className="resource-card" style={{ marginBottom: 8, padding: 12 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                     <button
                       style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', fontWeight: 600, color: '#2563eb', cursor: 'pointer' }}
@@ -1646,8 +1656,16 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                 </div>
                 )
               })}
+              <Pagination
+                totalItems={displayHits.length}
+                page={currentHitPage}
+                pageSize={hitPageSize}
+                onPageChange={setHitPage}
+                onPageSizeChange={updateHitPageSize}
+              />
             </div>
-          )}
+            )
+          })()}
         </> : <>
           {includesSharedKnowledge === false && <div className="notice">{t("panel.currentPlatformVersionOnlyListsKbs")}</div>}
           {items.length > 0 && knowledgeItems.length === 0 && <div className="notice">{t("panel.noKbsUnderThisFilter")}</div>}
