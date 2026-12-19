@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-opc",
-  "version": "0.1.96",
+  "version": "0.1.97-beta",
   "description": "OPC Enterprise Plugin for DeepSeek Harness (DSH)",
   "type": "module",
   "publishConfig": {
@@ -27,25 +27,25 @@
     "@types/react": "^18.3.31",
     "@types/react-dom": "^18.3.7",
     "@types/yauzl": "^3.4.0",
+    "docx-preview": "^0.4.1",
+    "epubjs": "^0.3.93",
     "esbuild": "^0.28.2",
     "fflate": "^0.8.3",
     "pinyin-pro": "^3.29.5",
     "playwright": "^1.64.1",
+    "pptx-preview": "^1.0.7",
+    "remark-gfm": "^4.0.1",
     "tsx": "^4.23.15",
-    "typescript": "^6.0.3"
+    "typescript": "^6.0.3",
+    "utif": "^3.1.0",
+    "xlsx": "^0.18.5"
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.2.0",
-    "docx-preview": "^0.4.1",
-    "epubjs": "^0.3.93",
     "open": "^11.0.4",
-    "pptx-preview": "^1.0.7",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1",
-    "utif": "^3.1.0",
-    "xlsx": "^0.18.5",
     "yaml": "^2.9.1",
     "yauzl": "^3.4.0",
     "zod": "^4.6.7"

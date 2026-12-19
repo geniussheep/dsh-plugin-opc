@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { zipSync, strToU8 } from 'fflate'
 import { KnowledgePreviewServer } from '../src/host/knowledge-preview-server.ts'
@@ -190,4 +191,16 @@ test('formatKnowledgeSnippet strips markdown table pipes, divider rows, and form
   assert.ok(out.includes('客户合作与回款全周期 SOP 1.0 版 预开发票策略 按照财务《开票指引》申请'))
   assert.ok(out.includes('标题 图 详情'))
   assert.equal(formatKnowledgeSnippet(''), '')
+})
+
+test('client-bundled viewer libraries stay in devDependencies to avoid pnpm build-script blocks', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+    dependencies?: Record<string, string>
+    devDependencies?: Record<string, string>
+  }
+  const bundledViewerDeps = ['docx-preview', 'epubjs', 'pptx-preview', 'remark-gfm', 'utif', 'xlsx']
+  for (const name of bundledViewerDeps) {
+    assert.equal(pkg.dependencies?.[name], undefined, `${name} must not be in runtime dependencies`)
+    assert.equal(typeof pkg.devDependencies?.[name], 'string', `${name} must be in devDependencies`)
+  }
 })
