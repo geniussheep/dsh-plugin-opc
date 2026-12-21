@@ -139,29 +139,13 @@ test('application task reminders follow the deployed upgrade targets', async t =
       await page.getByLabel('应用名称', { exact: false }).fill('Fixture app')
       await page.locator('input[id$="-source-path"]').fill('/workspace/app')
       assert.equal(await page.getByLabel('交付会话', { exact: true }).count(), 0)
-      const provider = page.getByLabel('会话与模型提供商')
-      assert.equal(await provider.locator('option:checked').textContent(), '沿用当前会话')
+      assert.equal(await page.getByLabel('会话与模型提供商').count(), 0)
       await page.getByRole('button', { name: '创建并开始 AI 分析' }).click()
       await page.waitForFunction(() => window.submitted?.keepCurrentSession === true)
       assert.equal(await page.evaluate(() => window.submitted.session), sessionId)
       assert.equal(await page.evaluate(() => window.submitted.modelSelection), undefined)
       await page.getByRole('dialog').filter({ hasText: 'fixture import stopped' })
         .getByRole('button', { name: '关闭', exact: true }).first().click()
-      await provider.selectOption('benlai')
-      assert.ok(await page.getByRole('button', { name: '创建并开始 AI 分析' }).isDisabled())
-      await page.getByLabel('分析模型', { exact: true }).selectOption('minimax')
-      await page.getByLabel('推理深度').selectOption('high')
-      await page.getByRole('button', { name: '创建并开始 AI 分析' }).click()
-      await page.waitForFunction(() => window.submitted?.keepCurrentSession === false)
-      assert.deepEqual(await page.evaluate(() => window.submitted.modelSelection), {
-        provider: 'benlai', model: 'minimax', reasoningEffort: 'high',
-      })
-      await page.getByRole('dialog').filter({ hasText: 'fixture import stopped' })
-        .getByRole('button', { name: '关闭', exact: true }).first().click()
-      await provider.selectOption({ label: '沿用当前会话' })
-      await page.getByRole('button', { name: '创建并开始 AI 分析' }).click()
-      await page.waitForFunction(() => window.submitted?.keepCurrentSession === true)
-      assert.equal(await page.evaluate(() => window.submitted.modelSelection), undefined)
     } finally {
       await page.close()
     }
@@ -199,27 +183,27 @@ test('application task reminders follow the deployed upgrade targets', async t =
     const page = await openPanel(liveCatalog, 'no-linked-job', 'aadc3eaa-feeb-4e52-993d-8c172a95d019')
     try {
       await page.getByRole('button', { name: '新建应用', exact: true }).click()
-      const provider = page.getByLabel('会话与模型提供商')
-      assert.equal(await provider.locator('option:checked').textContent(), '沿用当前会话')
+      await page.getByLabel('应用名称', { exact: false }).fill('Fixture app')
+      await page.locator('input[id$="-source-path"]').fill('/workspace/app')
+      await page.getByRole('button', { name: '创建并开始 AI 分析' }).click()
+      await page.waitForFunction(() => window.submitted?.keepCurrentSession === true)
+      assert.equal(await page.evaluate(() => window.submitted.modelSelection), undefined)
     } finally {
       await page.close()
     }
   })
 
-  await t.test('without a current conversation the form requires an explicit model', async () => {
+  await t.test('without a current conversation the form starts a new session with automatic model selection', async () => {
     const page = await openPanel(liveCatalog, 'no-linked-job', 'opc-main-panel')
     try {
       await page.getByRole('button', { name: '新建应用', exact: true }).click()
       await page.getByLabel('应用名称', { exact: false }).fill('Fixture app')
       await page.locator('input[id$="-source-path"]').fill('/workspace/app')
-      const provider = page.getByLabel('会话与模型提供商')
-      assert.equal(await provider.getByRole('option', { name: '沿用当前会话' }).count(), 0)
-      assert.ok(await page.getByRole('button', { name: '创建并开始 AI 分析' }).isDisabled())
-      await provider.selectOption('workbuddy')
-      await page.getByLabel('分析模型', { exact: true }).selectOption('auto')
+      assert.equal(await page.getByLabel('会话与模型提供商').count(), 0)
+      assert.equal(await page.getByRole('button', { name: '创建并开始 AI 分析' }).isDisabled(), false)
       await page.getByRole('button', { name: '创建并开始 AI 分析' }).click()
       await page.waitForFunction(() => window.submitted?.keepCurrentSession === false)
-      assert.deepEqual(await page.evaluate(() => window.submitted.modelSelection), { provider: 'workbuddy', model: 'auto' })
+      assert.equal(await page.evaluate(() => window.submitted.modelSelection), undefined)
     } finally {
       await page.close()
     }

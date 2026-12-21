@@ -20,6 +20,8 @@ import {
 } from '../src/host/analysis-budget.ts'
 import { DELIVERY_DRAFT_RETENTION_MS } from '../src/delivery-conversation.ts'
 import { buildDetailRepairFeedback, detectRuntimeLogFailure, resolveFallbackModelSelection } from '../src/client/detail-repair.ts'
+import { attachAppAgent } from '../src/host/app-agent.ts'
+import type { AppDelivery } from '../src/host/app-delivery.ts'
 
 test('AnalysisBudget triggers soft and urgent convergence nudges at step and time thresholds', () => {
   const start = 1_000_000
@@ -337,4 +339,52 @@ test('detectRuntimeLogFailure detects Spring Boot, Node, Python, and Go startup 
     ].join('\n')) ?? '',
     /运行日志检测到启动或运行异常/,
   )
+})
+
+test('attachAppAgent handles missing/busy session reuse and awaits enterprise default model on cold start', async () => {
+  let selected: { provider: string; model: string } | undefined
+  let agentState: { status: string; cwd: string } | undefined
+  const delivery = {
+    core: { auth: { contexts: { applicationContextId: 'ctx-1' } }, emit: () => {} },
+    recordAnalysisReply: async () => '',
+  } as unknown as AppDelivery
+  const fakeCtx = {
+    on: () => () => {},
+    effect: () => () => {},
+    get: () => undefined,
+    agents: {
+      get: () => agentState
+        ? {
+            status: agentState.status,
+            ctx: {},
+            session: { requestHeader: () => ({ meta: { cwd: agentState.cwd }, config: undefined }) },
+            model: { current: () => selected, select: (next: { provider: string; model: string }) => { selected = next } },
+          }
+        : undefined,
+    },
+    llm: {
+      listProviders: () => [],
+      listModels: async () => [],
+    },
+  }
+  let coldStartReady = false
+  attachAppAgent(fakeCtx as any, delivery, {
+    getEnterpriseDefaultModel: () => (coldStartReady ? { provider: 'opc-benlai-ai', model: 'benlai-auto' } : undefined),
+    ensureEnterpriseDefaultModel: async () => {
+      coldStartReady = true
+      return { provider: 'opc-benlai-ai', model: 'benlai-auto' }
+    },
+  })
+
+  assert.equal(delivery.validateSessionReuse?.('missing-session'), false)
+
+  agentState = { status: 'running', cwd: '/tmp' }
+  assert.throws(
+    () => delivery.validateSessionReuse?.('busy-session'),
+    /\[SESSION_BUSY\]/,
+  )
+
+  agentState = { status: 'idle', cwd: '/tmp' }
+  await delivery.validateModelAvailability?.('empty-session', true, undefined)
+  assert.equal(coldStartReady, true)
 })

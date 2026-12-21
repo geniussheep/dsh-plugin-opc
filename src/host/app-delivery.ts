@@ -346,7 +346,7 @@ export class AppDelivery {
   private analyses = new Map<string, AbortController>()
   private adminReplies = new Map<string, AdminReply>()
   private preparedProposals = new Map<string, { revision: string; proposalHash: string; result: AppDocument }>()
-  validateSessionReuse?: (session: string) => void
+  validateSessionReuse?: (session: string) => boolean | void
   validateModelAvailability?: (
     session: string,
     keepCurrentSession: boolean,
@@ -1050,7 +1050,9 @@ export class AppDelivery {
         throw new Error(`此会话已有未完成的交付任务 [SESSION_CONFLICT:${id}:${canPause ? 'idle' : 'active'}]`)
       }
       scope.assertCurrent()
-      this.validateSessionReuse?.(session)
+      if (this.validateSessionReuse?.(session) === false) {
+        return this.createDeliveryJob({ ...input, keepCurrentSession: false }, session, expected)
+      }
       if (!replacement) return this.createDeliveryJob(input, session, expected)
       const previousId = replacement.job.id
       return this.exclusive(previousId, async () => {

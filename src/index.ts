@@ -58,9 +58,10 @@ export function apply(ctx: Context, config: Config): void {
   }, { appDomainRoot: configStore.getPayload().effective_app_domain_root, appDefaultPort: initialConfig.app_default_port, requireStructuredDelivery: true })
   const benlaiLlm = mountBenlaiLlmProvider(ctx, auth, core)
   const getEnterpriseDefaultModel = () => benlaiLlm.getDefaultModel()
+  const ensureEnterpriseDefaultModel = () => benlaiLlm.ensureDefaultModel()
   ctx.plugin(OpcRemoteService, { core, delivery, configStore, getEnterpriseDefaultModel })
   ctx.inject(['systemPrompt'], child => {
-    attachAppAgent(child, delivery, { getEnterpriseDefaultModel })
+    attachAppAgent(child, delivery, { getEnterpriseDefaultModel, ensureEnterpriseDefaultModel })
     attachEnterprisePrompt(child, core)
   })
   // Native slash UI caches catalogs and observes the public composition event,
