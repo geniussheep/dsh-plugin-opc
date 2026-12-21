@@ -56,9 +56,11 @@ export function apply(ctx: Context, config: Config): void {
     },
     async delete(id) { await ctx.credentials.deleteRecord(credentialKey(name, `app-${id}`)) },
   }, { appDomainRoot: configStore.getPayload().effective_app_domain_root, appDefaultPort: initialConfig.app_default_port, requireStructuredDelivery: true })
-  ctx.plugin(OpcRemoteService, { core, delivery, configStore })
+  const benlaiLlm = mountBenlaiLlmProvider(ctx, auth, core)
+  const getEnterpriseDefaultModel = () => benlaiLlm.getDefaultModel()
+  ctx.plugin(OpcRemoteService, { core, delivery, configStore, getEnterpriseDefaultModel })
   ctx.inject(['systemPrompt'], child => {
-    attachAppAgent(child, delivery)
+    attachAppAgent(child, delivery, { getEnterpriseDefaultModel })
     attachEnterprisePrompt(child, core)
   })
   // Native slash UI caches catalogs and observes the public composition event,
@@ -89,7 +91,7 @@ export function apply(ctx: Context, config: Config): void {
       })
     },
   }))
-  ctx.effect(() => mountBenlaiLlmProvider(ctx, auth, core))
+  ctx.effect(() => () => benlaiLlm.dispose())
   ctx.effect(() => { void auth.restore().catch(() => core.emit('change')); return () => auth.dispose() })
 }
 
