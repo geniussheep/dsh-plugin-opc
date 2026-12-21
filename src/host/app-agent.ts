@@ -153,10 +153,13 @@ function readCurrentProposal(proposal: AppDocument | undefined, path = '', start
 export function attachAppAgent(
   ctx: Context,
   delivery: AppDelivery,
-  options?: { getEnterpriseDefaultModel?: () => DeliveryModelChoice | undefined },
+  options?: {
+    getEnterpriseDefaultModel?: () => DeliveryModelChoice | undefined
+    ensureEnterpriseDefaultModel?: () => Promise<DeliveryModelChoice | undefined>
+  },
 ) {
   const resolveAutoModelSelection = async (): Promise<{ provider: string; model: string; reasoningEffort?: ReasoningEffortId } | undefined> => {
-    const enterpriseDefault = options?.getEnterpriseDefaultModel?.()
+    const enterpriseDefault = options?.getEnterpriseDefaultModel?.() ?? await options?.ensureEnterpriseDefaultModel?.()
     const llm = (ctx as unknown as {
       llm?: {
         listProviders?: () => readonly { id: string }[]
@@ -214,8 +217,9 @@ export function attachAppAgent(
   })
   delivery.validateSessionReuse = session => {
     const agent = ctx.agents.get(session as never)
-    if (!agent) throw new Error('请打开要沿用的会话，或选择新建部署会话')
-    if (agent.status === 'running' || borrowedSessions.has(session)) throw new Error('此会话正在处理消息，请等待完成或为本次另开会话')
+    if (!agent) return false
+    if (agent.status === 'running' || borrowedSessions.has(session)) throw new Error('此会话正在处理消息，请等待完成或在新会话部署 [SESSION_BUSY]')
+    return true
   }
   delivery.validateModelAvailability = async (session, keepCurrentSession, modelSelection) => {
     if (modelSelection?.provider && modelSelection?.model) return
@@ -264,11 +268,10 @@ export function attachAppAgent(
         })
       }
       if (job.keepCurrentSession) {
-        delivery.validateSessionReuse?.(String(sessionId))
-        if (!existing) throw new Error('当前会话不可用，请打开原会话后继续交付')
+        if (delivery.validateSessionReuse?.(String(sessionId)) === false || !existing) return createFresh()
         if (!hasUsableSessionCwd(existing)) return createFresh()
         const previous = existing.model.current() ?? existing.session.requestHeader()?.config
-        const next = options.agentOptions
+        const next = options.agentOptions ?? (!previous ? fallbackAgentOptions : undefined)
         if (!previous && !next?.provider && !next?.model) throw new Error(NO_AVAILABLE_DELIVERY_MODEL_ERROR)
         const dispose = setupSession(existing.ctx, job, live)
         const key = String(sessionId)

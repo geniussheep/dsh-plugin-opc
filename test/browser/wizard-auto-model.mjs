@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { build } from 'esbuild'
 import { chromium } from 'playwright'
 
-async function renderAppsPanel(page, sessionId, failCreate = false) {
+async function renderAppsPanel(page, sessionId, failMode = '') {
   const bundle = await build({
     stdin: {
       resolveDir: fileURLToPath(new URL('../..', import.meta.url)),
@@ -25,8 +25,11 @@ async function renderAppsPanel(page, sessionId, failCreate = false) {
           appCreate: async (inputJson) => {
             const payload = JSON.parse(inputJson)
             window.__createdPayloads.push(payload)
-            if (${failCreate ? 'true' : 'false'}) {
+            if (${JSON.stringify(failMode)} === 'no-model') {
               throw new Error('当前没有可用的 AI 分析模型：企业平台未配置默认模型，且 WorkOPC 未设置可用模型。')
+            }
+            if (${JSON.stringify(failMode)} === 'session-busy' && payload.keepCurrentSession) {
+              throw new Error('此会话正在处理消息，请等待完成或在新会话部署 [SESSION_BUSY]')
             }
             return JSON.stringify({
               id: 'job-1',
@@ -76,22 +79,31 @@ test('step 1 hides AI model settings card and auto-selects session reuse or new 
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 1100, height: 900 } })
 
-  await renderAppsPanel(page, 'session-11111111-1111-1111-1111-111111111111', false)
+  await renderAppsPanel(page, 'session-11111111-1111-1111-1111-111111111111', '')
   await fillStep1AndSubmit(page)
   await page.waitForFunction(() => window.__createdPayloads.length === 1)
   const reusePayload = await page.evaluate(() => window.__createdPayloads[0])
   assert.equal(reusePayload.keepCurrentSession, true)
   assert.equal(reusePayload.modelSelection, undefined)
 
-  await renderAppsPanel(page, 'workbench', false)
+  await renderAppsPanel(page, 'workbench', '')
   await fillStep1AndSubmit(page)
   await page.waitForFunction(() => window.__createdPayloads.length === 1)
   const standalonePayload = await page.evaluate(() => window.__createdPayloads[0])
   assert.equal(standalonePayload.keepCurrentSession, false)
   assert.equal(standalonePayload.modelSelection, undefined)
 
-  await renderAppsPanel(page, 'workbench', true)
+  await renderAppsPanel(page, 'workbench', 'no-model')
   await fillStep1AndSubmit(page)
   await page.getByText(/当前没有可用的 AI 分析模型/).waitFor()
   assert.equal(await page.getByRole('button', { name: '创建并开始 AI 分析', exact: true }).count(), 1)
+
+  await renderAppsPanel(page, 'session-11111111-1111-1111-1111-111111111111', 'session-busy')
+  await fillStep1AndSubmit(page)
+  const busyDialog = page.getByRole('dialog', { name: '当前会话正在处理消息' })
+  await busyDialog.waitFor()
+  await busyDialog.getByRole('button', { name: '在新会话部署', exact: true }).click()
+  await page.waitForFunction(() => window.__createdPayloads.length === 2)
+  const fallbackPayload = await page.evaluate(() => window.__createdPayloads[1])
+  assert.equal(fallbackPayload.keepCurrentSession, false)
 })

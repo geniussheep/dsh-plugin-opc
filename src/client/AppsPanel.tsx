@@ -1273,6 +1273,7 @@ export function AppsPanel({
 
   // Step 1 Submit: Create Job & Trigger Analysis
   const [sessionConflict, setSessionConflict] = useState<{ id: string; idle: boolean } | null>(null)
+  const [sessionBusyPrompt, setSessionBusyPrompt] = useState(false)
   const handleStep1Submit = async (e?: React.FormEvent, choice?: { newSession?: boolean; pauseJobId?: string }) => {
     e?.preventDefault()
     if (wizardBusy) return
@@ -1360,6 +1361,7 @@ export function AppsPanel({
       const message = readErrorMessage(error, '创建任务并导入源码失败')
       const conflict = /\[SESSION_CONFLICT:([a-f0-9-]{36}):(idle|active)\]/.exec(message)
       if (conflict) setSessionConflict({ id: conflict[1], idle: conflict[2] === 'idle' })
+      else if (/\[SESSION_BUSY\]/.test(message)) setSessionBusyPrompt(true)
       else setWizardError(message)
     } finally {
       setWizardBusy(false)
@@ -2323,6 +2325,25 @@ export function AppsPanel({
                 void handleStep1Submit(undefined, { newSession: true })
               }}>在新会话部署</button>
             </>}
+          />
+          <NoticeModal
+            open={sessionBusyPrompt}
+            variant="info"
+            title="当前会话正在处理消息"
+            message="当前会话正忙，可以等待完成后重试，或直接在新会话中部署。"
+            onClose={() => setSessionBusyPrompt(false)}
+            actions={
+              <button
+                type="button"
+                className="oa-btn oa-btn-sm oa-btn-primary"
+                onClick={() => {
+                  setSessionBusyPrompt(false)
+                  void handleStep1Submit(undefined, { newSession: true })
+                }}
+              >
+                在新会话部署
+              </button>
+            }
           />
           <NoticeModal
             open={Boolean(wizardError)}

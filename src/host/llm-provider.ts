@@ -583,7 +583,11 @@ export function mountBenlaiLlmProvider(
   ctx: Context,
   auth: AuthManager,
   core: OpcCore,
-): { dispose: () => void; getDefaultModel: () => { provider: string; model: string } | undefined } {
+): {
+  dispose: () => void
+  getDefaultModel: () => { provider: string; model: string } | undefined
+  ensureDefaultModel: () => Promise<{ provider: string; model: string } | undefined>
+} {
   const adapter = new BenlaiLlmAdapter({
     baseUrl: () => auth.http.base.origin,
     token: () => auth.token(),
@@ -596,6 +600,7 @@ export function mountBenlaiLlmProvider(
   let active = false
   let disposed = false
   let generation = 0
+  let inFlightRefresh: Promise<number> | undefined
 
   const setActive = (next: boolean): void => {
     if (disposed) return
@@ -618,18 +623,35 @@ export function mountBenlaiLlmProvider(
   const sync = (): void => {
     const rev = ++generation
     if (!auth.state.signedIn) {
+      inFlightRefresh = undefined
       adapter.clearModels()
       setActive(false)
       return
     }
-    void adapter.refreshModels().then(count => {
+    const refresh = adapter.refreshModels()
+    inFlightRefresh = refresh
+    void refresh.then(count => {
+      if (inFlightRefresh === refresh) inFlightRefresh = undefined
       if (disposed || rev !== generation) return
       setActive(count > 0)
     }).catch(() => {
+      if (inFlightRefresh === refresh) inFlightRefresh = undefined
       if (disposed || rev !== generation) return
       adapter.clearModels()
       setActive(false)
     })
+  }
+
+  const ensureDefaultModel = async (): Promise<{ provider: string; model: string } | undefined> => {
+    if (disposed || !auth.state.signedIn) return undefined
+    if (active) return adapter.getDefaultModel()
+    try {
+      const count = await (inFlightRefresh ?? adapter.refreshModels(AbortSignal.timeout(5000)))
+      if (!disposed && auth.state.signedIn) setActive(count > 0)
+      return active ? adapter.getDefaultModel() : undefined
+    } catch {
+      return undefined
+    }
   }
 
   auth.on('change', sync)
@@ -639,6 +661,7 @@ export function mountBenlaiLlmProvider(
   return {
     dispose: () => {
       disposed = true
+      inFlightRefresh = undefined
       auth.off('change', sync)
       core.off('change', sync)
       if (registration) {
@@ -648,5 +671,6 @@ export function mountBenlaiLlmProvider(
       active = false
     },
     getDefaultModel: () => (active ? adapter.getDefaultModel() : undefined),
+    ensureDefaultModel,
   }
 }
