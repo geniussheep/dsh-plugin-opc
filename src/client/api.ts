@@ -4,7 +4,7 @@ import type { DeploymentAttemptProgress } from '../deployment-attempt.ts'
 export interface AppModelGroup {
   id: string
   name: string
-  models: readonly { id: string; name: string; reasoning?: { efforts: readonly { id: string; name: string }[] } }[]
+  models: readonly { id: string; name: string; is_default?: boolean; reasoning?: { efforts: readonly { id: string; name: string }[] } }[]
 }
 export interface AppConfigItem {
   key: string

@@ -256,6 +256,12 @@ export class BenlaiLlmAdapter extends LlmAdapter {
     this.defaultPublicUrl = this.client.defaultLiteLLMUrl?.()?.trim() || DEFAULT_LITELLM_PUBLIC_URL
   }
 
+  getDefaultModel(): { provider: string; model: string } | undefined {
+    if (this.catalog.length === 0) return undefined
+    const preferred = this.catalog.find(item => item.is_default === true) ?? this.catalog[0]
+    return preferred?.id ? { provider: BENLAI_PROVIDER_ID, model: preferred.id } : undefined
+  }
+
   async refreshModels(signal?: AbortSignal): Promise<number> {
     const token = await this.client.token()
     const base = normalizeBaseUrl(this.client.baseUrl())
@@ -573,7 +579,11 @@ export class BenlaiLlmAdapter extends LlmAdapter {
   }
 }
 
-export function mountBenlaiLlmProvider(ctx: Context, auth: AuthManager, core: OpcCore): () => void {
+export function mountBenlaiLlmProvider(
+  ctx: Context,
+  auth: AuthManager,
+  core: OpcCore,
+): { dispose: () => void; getDefaultModel: () => { provider: string; model: string } | undefined } {
   const adapter = new BenlaiLlmAdapter({
     baseUrl: () => auth.http.base.origin,
     token: () => auth.token(),
@@ -626,14 +636,17 @@ export function mountBenlaiLlmProvider(ctx: Context, auth: AuthManager, core: Op
   core.on('change', sync)
   sync()
 
-  return () => {
-    disposed = true
-    auth.off('change', sync)
-    core.off('change', sync)
-    if (registration) {
-      registration()
-      registration = undefined
-    }
-    active = false
+  return {
+    dispose: () => {
+      disposed = true
+      auth.off('change', sync)
+      core.off('change', sync)
+      if (registration) {
+        registration()
+        registration = undefined
+      }
+      active = false
+    },
+    getDefaultModel: () => (active ? adapter.getDefaultModel() : undefined),
   }
 }

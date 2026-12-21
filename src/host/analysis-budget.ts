@@ -161,6 +161,44 @@ export interface ModelSelectionConfig {
   reasoningEffort?: string
 }
 
+export interface DeliveryModelChoice {
+  provider: string
+  model: string
+}
+
+export interface DeliveryModelCatalogGroup {
+  id: string
+  models: readonly { id: string; isDefault?: boolean; is_default?: boolean }[]
+}
+
+export const NO_AVAILABLE_DELIVERY_MODEL_ERROR =
+  '当前没有可用的 AI 分析模型：企业平台未配置默认模型，且 WorkOPC 未设置可用模型。请先在 WorkOPC 设置中配置模型或联系管理员配置企业默认模型后再试。'
+
+export function resolveDefaultDeliveryModel(input: {
+  enterpriseDefault?: DeliveryModelChoice
+  hostDefault?: DeliveryModelChoice
+  availableGroups?: readonly DeliveryModelCatalogGroup[]
+  enterpriseProviderId?: string
+}): DeliveryModelChoice | undefined {
+  if (input.enterpriseDefault?.provider && input.enterpriseDefault.model) {
+    return { provider: input.enterpriseDefault.provider, model: input.enterpriseDefault.model }
+  }
+  const groups = input.availableGroups ?? []
+  const enterpriseId = input.enterpriseProviderId ?? 'opc-benlai-ai'
+  const enterpriseGroup = groups.find(group => group.id === enterpriseId && group.models.length > 0)
+  if (enterpriseGroup) {
+    const preferred = enterpriseGroup.models.find(item => item.isDefault === true || item.is_default === true) ?? enterpriseGroup.models[0]
+    if (preferred?.id) return { provider: enterpriseGroup.id, model: preferred.id }
+  }
+  if (input.hostDefault?.provider && input.hostDefault.model) {
+    return { provider: input.hostDefault.provider, model: input.hostDefault.model }
+  }
+  const fallbackGroup = groups.find(group => group.models.length > 0)
+  if (!fallbackGroup) return undefined
+  const fallbackModel = fallbackGroup.models.find(item => item.isDefault === true || item.is_default === true) ?? fallbackGroup.models[0]
+  return fallbackModel?.id ? { provider: fallbackGroup.id, model: fallbackModel.id } : undefined
+}
+
 export function resolveFreshAgentOptions(
   primary?: ModelSelectionConfig,
   existingModel?: ModelSelectionConfig,

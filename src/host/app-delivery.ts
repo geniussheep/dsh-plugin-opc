@@ -347,6 +347,11 @@ export class AppDelivery {
   private adminReplies = new Map<string, AdminReply>()
   private preparedProposals = new Map<string, { revision: string; proposalHash: string; result: AppDocument }>()
   validateSessionReuse?: (session: string) => void
+  validateModelAvailability?: (
+    session: string,
+    keepCurrentSession: boolean,
+    modelSelection?: { provider?: string; model?: string },
+  ) => Promise<void>
   analyze?: (
     job: DeliveryJob,
     root: string,
@@ -1010,6 +1015,15 @@ export class AppDelivery {
     return result
   }
   async create(input: AppDocument, session: string, expected: string) {
+    if (this.validateModelAvailability) {
+      await this.validateModelAvailability(
+        session,
+        input.keepCurrentSession === true,
+        input.modelSelection && typeof input.modelSelection === 'object'
+          ? input.modelSelection as { provider?: string; model?: string }
+          : undefined,
+      )
+    }
     if (input.keepCurrentSession !== true) return this.createDeliveryJob(input, session, expected)
     const scope = this.scope(expected)
     if (!isDeliveryConversationId(session)) throw new Error('请先打开要沿用的会话')

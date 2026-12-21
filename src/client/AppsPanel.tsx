@@ -621,9 +621,6 @@ export function AppsPanel({
   const [sourcePath, setSourcePath] = useState('')
   const [reuseSourceVersion, setReuseSourceVersion] = useState<number>()
   const [undoingSync, setUndoingSync] = useState(false)
-  const [selectedProvider, setSelectedProvider] = useState('')
-  const [selectedModel, setSelectedModel] = useState('')
-  const [selectedEffort, setSelectedEffort] = useState('')
   const [slugCheck, setSlugCheck] = useState<{ checking: boolean; available?: boolean; app_url?: string; error?: string }>({
     checking: false,
   })
@@ -801,11 +798,7 @@ export function AppsPanel({
     void loadWorkspaceData(false)
   }, [loadWorkspaceData, refreshSignal])
 
-  const selectedModelGroup = modelGroups.find(g => g.id === selectedProvider)
-  const selectedModelItem = selectedModelGroup?.models.find(m => m.id === selectedModel)
-  const availableEfforts = selectedModelItem?.reasoning?.efforts ?? []
-  const keepCurrentSession = canReuseSession && selectedProvider === ''
-  const canUseAnalysisModel = keepCurrentSession || Boolean(selectedModelItem)
+  const keepCurrentSession = canReuseSession
 
   // Debounced slug check in Step 1 (new app only)
   useEffect(() => {
@@ -1197,9 +1190,6 @@ export function AppsPanel({
       setPendingRepairFeedback(repairFeedback)
       setUpgradeTarget(upgradeApp ?? null)
       setPreviousJobId(prevJob?.id)
-      setSelectedProvider('')
-      setSelectedModel('')
-      setSelectedEffort('')
       setAppName(upgradeApp?.name ?? prevJob?.name ?? '')
       setAppSlug(upgradeApp?.slug ?? prevJob?.slug ?? '')
       setSlugManual(Boolean(upgradeApp || prevJob))
@@ -1302,10 +1292,6 @@ export function AppsPanel({
       setWizardError('该应用标识已被占用，请更换其他标识')
       return
     }
-    if (!canUseAnalysisModel) {
-      setWizardError(t("apps.selectDeliveryModel"))
-      return
-    }
     if (!reuseSourceVersion && !sourcePath.trim()) {
       setWizardError('请选择源码文件夹，或者填写完整路径')
       return
@@ -1330,14 +1316,6 @@ export function AppsPanel({
           : undefined,
         keepCurrentSession: keepCurrentSession && !choice?.newSession,
         pauseSessionJobId: choice?.pauseJobId,
-        modelSelection:
-          selectedProvider && selectedModel
-            ? {
-                provider: selectedProvider,
-                model: selectedModel,
-                reasoningEffort: selectedEffort || undefined,
-              }
-            : undefined,
       }
       if (reuseSourceVersion) {
         payload.reuseSourceVersion = reuseSourceVersion
@@ -2275,7 +2253,6 @@ export function AppsPanel({
       appName.trim().length > 0 &&
       slugValid &&
       (upgradingStep1 || previousJobId || slugCheck.available !== false) &&
-      canUseAnalysisModel &&
       Boolean(reuseSourceVersion || sourcePath.trim())
 
     const dockerfile = preparedDockerfile?.jobId === wizardJob?.id && preparedDockerfile?.artifactHash === wizardJob?.artifactHash
@@ -2489,67 +2466,6 @@ export function AppsPanel({
                     placeholder={t("apps.brieflyDescribeTheAppUsedFor")}
                     onChange={e => setAppDescription(e.target.value)}
                   />
-                </div>
-              </div>
-
-              <div className="oa-form-card">
-                <div style={{ fontSize: 14, fontWeight: 650, color: '#0f172a', marginBottom: 4 }}>{t("apps.aiAnalysisModel")}</div>
-                <p className="oa-hint" style={{ marginBottom: 12 }}>
-                  {t("apps.providerStartsNewConversation")}
-                </p>
-                <div className="oa-grid-3">
-                  <div className="oa-field">
-                    <label className="oa-label" htmlFor={`${formId}-provider`}>{t("apps.provider")}</label>
-                    <select id={`${formId}-provider`}
-                      className="oa-select"
-                      value={selectedProvider}
-                      onChange={e => {
-                        setSelectedProvider(e.target.value)
-                        setSelectedModel('')
-                        setSelectedEffort('')
-                      }}
-                    >
-                      <option value="" disabled={!canReuseSession}>
-                        {t(canReuseSession ? "apps.keepCurrentSession" : "apps.selectProvider")}
-                      </option>
-                      {modelGroups.map(g => (
-                        <option key={g.id} value={g.id}>
-                          {g.name || g.id}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="oa-field">
-                    <label className="oa-label" htmlFor={`${formId}-model`}>{t("apps.model")}</label>
-                    <select id={`${formId}-model`} className="oa-select" value={selectedModel} disabled={!selectedModelGroup}
-                      onChange={e => {
-                        setSelectedModel(e.target.value)
-                        setSelectedEffort('')
-                      }}>
-                      <option value="">{t(keepCurrentSession ? "apps.sessionModel" : "apps.selectModel")}</option>
-                      {(selectedModelGroup?.models ?? []).map(m => (
-                        <option key={m.id} value={m.id}>
-                          {m.name || m.id}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="oa-field">
-                    <label className="oa-label" htmlFor={`${formId}-effort`}>{t("apps.reasoningEffort")}</label>
-                    <select id={`${formId}-effort`}
-                      className="oa-select"
-                      value={selectedEffort}
-                      disabled={availableEfforts.length === 0}
-                      onChange={e => setSelectedEffort(e.target.value)}
-                    >
-                      <option value="">{t("apps.modelDefault")}</option>
-                      {availableEfforts.map(ef => (
-                          <option key={ef.id} value={ef.id}>
-                            {ef.name || ef.id}
-                          </option>
-                      ))}
-                    </select>
-                  </div>
                 </div>
               </div>
 

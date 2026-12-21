@@ -13,6 +13,7 @@ import {
   AnalysisBudget,
   createDeliveryToolGuard,
   hasUsableSessionCwd,
+  resolveDefaultDeliveryModel,
   resolveFreshAgentOptions,
   resolvePersistentSessionCwd,
   scheduleAnalysisInject,
@@ -245,7 +246,57 @@ test('resolveFallbackModelSelection picks previous job model or first available 
     resolveFallbackModelSelection(undefined, [{ id: 'benlai', models: [{ id: 'auto' }, { id: 'glm' }] }]),
     { provider: 'benlai', model: 'auto' },
   )
+  assert.deepEqual(
+    resolveFallbackModelSelection(undefined, [
+      { id: 'custom', models: [{ id: 'm1' }] },
+      { id: 'opc-benlai-ai', models: [{ id: 'glm' }, { id: 'benlai-auto', is_default: true }] },
+    ]),
+    { provider: 'opc-benlai-ai', model: 'benlai-auto' },
+  )
   assert.equal(resolveFallbackModelSelection(undefined, []), undefined)
+})
+
+test('resolveDefaultDeliveryModel follows enterprise default, enterprise first, host default, other provider, or undefined', () => {
+  assert.deepEqual(
+    resolveDefaultDeliveryModel({
+      enterpriseDefault: { provider: 'opc-benlai-ai', model: 'benlai-auto' },
+      hostDefault: { provider: 'openai', model: 'gpt-5' },
+      availableGroups: [{ id: 'openai', models: [{ id: 'gpt-5' }] }],
+    }),
+    { provider: 'opc-benlai-ai', model: 'benlai-auto' },
+  )
+  assert.deepEqual(
+    resolveDefaultDeliveryModel({
+      availableGroups: [
+        { id: 'openai', models: [{ id: 'gpt-5' }] },
+        { id: 'opc-benlai-ai', models: [{ id: 'company-first' }, { id: 'company-default', isDefault: true }] },
+      ],
+    }),
+    { provider: 'opc-benlai-ai', model: 'company-default' },
+  )
+  assert.deepEqual(
+    resolveDefaultDeliveryModel({
+      availableGroups: [
+        { id: 'openai', models: [{ id: 'gpt-5' }] },
+        { id: 'opc-benlai-ai', models: [{ id: 'company-first' }] },
+      ],
+    }),
+    { provider: 'opc-benlai-ai', model: 'company-first' },
+  )
+  assert.deepEqual(
+    resolveDefaultDeliveryModel({
+      hostDefault: { provider: 'anthropic', model: 'claude-sonnet' },
+      availableGroups: [{ id: 'openai', models: [{ id: 'gpt-5' }] }],
+    }),
+    { provider: 'anthropic', model: 'claude-sonnet' },
+  )
+  assert.deepEqual(
+    resolveDefaultDeliveryModel({
+      availableGroups: [{ id: 'openai', models: [{ id: 'gpt-5' }] }],
+    }),
+    { provider: 'openai', model: 'gpt-5' },
+  )
+  assert.equal(resolveDefaultDeliveryModel({ availableGroups: [] }), undefined)
 })
 
 test('detectRuntimeLogFailure detects Spring Boot, Node, Python, and Go startup crashes in runtime logs', () => {

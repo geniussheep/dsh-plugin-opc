@@ -13,12 +13,16 @@ import { deliveryDataStrategies, proposalParameters } from './app-proposal-schem
 import {
   ANALYSIS_TIMEOUT_MS,
   AnalysisBudget,
+  NO_AVAILABLE_DELIVERY_MODEL_ERROR,
   createDeliveryToolGuard,
   hasUsableSessionCwd,
   isMissingSessionResumeError,
+  resolveDefaultDeliveryModel,
   resolveFreshAgentOptions,
   resolvePersistentSessionCwd,
   scheduleAnalysisInject,
+  type DeliveryModelCatalogGroup,
+  type DeliveryModelChoice,
 } from './analysis-budget.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -146,7 +150,36 @@ function readCurrentProposal(proposal: AppDocument | undefined, path = '', start
   return { path, start, text: json.slice(start - 1, end - 1), next_start: end <= json.length ? end : undefined }
 }
 
-export function attachAppAgent(ctx: Context, delivery: AppDelivery) {
+export function attachAppAgent(
+  ctx: Context,
+  delivery: AppDelivery,
+  options?: { getEnterpriseDefaultModel?: () => DeliveryModelChoice | undefined },
+) {
+  const resolveAutoModelSelection = async (): Promise<{ provider: string; model: string; reasoningEffort?: ReasoningEffortId } | undefined> => {
+    const enterpriseDefault = options?.getEnterpriseDefaultModel?.()
+    const llm = (ctx as unknown as {
+      llm?: {
+        listProviders?: () => readonly { id: string }[]
+        listModels?: (provider: string) => Promise<readonly { id: string }[]>
+      }
+    }).llm
+    const availableGroups: DeliveryModelCatalogGroup[] = []
+    if (llm?.listProviders && llm?.listModels) {
+      const providers = llm.listProviders()
+      const groups = await Promise.all(providers.map(async provider => {
+        const models = await llm.listModels!(provider.id).catch(() => [])
+        return {
+          id: provider.id,
+          models: models.map(model => ({
+            id: model.id,
+            ...(enterpriseDefault?.provider === provider.id && enterpriseDefault.model === model.id ? { isDefault: true } : {}),
+          })),
+        }
+      }))
+      availableGroups.push(...groups)
+    }
+    return resolveDefaultDeliveryModel({ enterpriseDefault, availableGroups })
+  }
   const sessions = new Map<string, AnalysisSession>()
   const sessionBindings = new WeakMap<Context, { live: AnalysisSession; dispose: () => void }>()
   const borrowedSessions = new Set<string>()
@@ -183,6 +216,16 @@ export function attachAppAgent(ctx: Context, delivery: AppDelivery) {
     const agent = ctx.agents.get(session as never)
     if (!agent) throw new Error('请打开要沿用的会话，或选择新建部署会话')
     if (agent.status === 'running' || borrowedSessions.has(session)) throw new Error('此会话正在处理消息，请等待完成或为本次另开会话')
+  }
+  delivery.validateModelAvailability = async (session, keepCurrentSession, modelSelection) => {
+    if (modelSelection?.provider && modelSelection?.model) return
+    if (keepCurrentSession) {
+      const existing = ctx.agents.get(session as never)
+      const current = existing?.model.current() ?? existing?.session.requestHeader()?.config
+      if (current?.provider && current.model) return
+    }
+    const resolved = await resolveAutoModelSelection()
+    if (!resolved) throw new Error(NO_AVAILABLE_DELIVERY_MODEL_ERROR)
   }
   const getSession = (id: string, context: string) => {
     const live = sessions.get(id) ?? { context }
@@ -226,7 +269,7 @@ export function attachAppAgent(ctx: Context, delivery: AppDelivery) {
         if (!hasUsableSessionCwd(existing)) return createFresh()
         const previous = existing.model.current() ?? existing.session.requestHeader()?.config
         const next = options.agentOptions
-        if (!previous && next?.provider && next.model) throw new Error('请先设置当前会话的 AI 模型，再继续交付')
+        if (!previous && !next?.provider && !next?.model) throw new Error(NO_AVAILABLE_DELIVERY_MODEL_ERROR)
         const dispose = setupSession(existing.ctx, job, live)
         const key = String(sessionId)
         borrowedSessions.add(key)
@@ -401,9 +444,10 @@ export function attachAppAgent(ctx: Context, delivery: AppDelivery) {
     const parent = ctx.agents.get(job.session as never)
     const currentAgent = job.analysisSessionId ? ctx.agents.get(job.analysisSessionId as never) : undefined
     const chatSelection = currentAgent?.model.current() ?? currentAgent?.session.requestHeader()?.config
-    const selection = chatSelection ?? deliveryAgentOptions(job) ??
+    const explicitSelection = chatSelection ?? deliveryAgentOptions(job) ??
       (!job.analysisSessionId || job.keepCurrentSession ? parent?.model.current() ?? parent?.session.requestHeader()?.config : undefined)
-    if (!selection && !job.analysisSessionId) throw new Error('请在当前会话选择此次应用交付使用的 AI 模型')
+    const selection = explicitSelection ?? await resolveAutoModelSelection()
+    if (!selection && !job.analysisSessionId) throw new Error(NO_AVAILABLE_DELIVERY_MODEL_ERROR)
     const appCtxId = delivery.core.auth.contexts.applicationContextId!
     const isRepair = Boolean(job.failedRevision || job.failedSnapshot || job.failureContext || job.analysisMode === 'repair')
     const port = job.port ?? 8080
@@ -1148,6 +1192,7 @@ export function attachAppAgent(ctx: Context, delivery: AppDelivery) {
   ctx.effect(() => async () => {
     delivery.analyze = undefined
     delivery.validateSessionReuse = undefined
+    delivery.validateModelAvailability = undefined
     await Promise.allSettled([...sessions.values()].map(session => session.handle?.dispose()))
     sessions.clear()
   })

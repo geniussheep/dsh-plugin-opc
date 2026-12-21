@@ -20,7 +20,7 @@ export function buildDetailRepairFeedback(input: {
 
 export function resolveFallbackModelSelection(
   jobModel?: { provider?: string; model?: string; reasoningEffort?: string },
-  modelGroups: readonly { id: string; models: readonly { id: string }[] }[] = [],
+  modelGroups: readonly { id: string; models: readonly { id: string; is_default?: boolean }[] }[] = [],
 ): { provider: string; model: string; reasoningEffort?: string } | undefined {
   if (jobModel?.provider && jobModel?.model) {
     return {
@@ -29,9 +29,11 @@ export function resolveFallbackModelSelection(
       ...(jobModel.reasoningEffort ? { reasoningEffort: jobModel.reasoningEffort } : {}),
     }
   }
-  const group = modelGroups.find(item => item.models.length > 0)
-  if (!group) return undefined
-  return { provider: group.id, model: group.models[0].id }
+  const enterpriseGroup = modelGroups.find(item => item.id === 'opc-benlai-ai' && item.models.length > 0)
+  const targetGroup = enterpriseGroup ?? modelGroups.find(item => item.models.length > 0)
+  if (!targetGroup) return undefined
+  const preferred = targetGroup.models.find(item => item.is_default === true) ?? targetGroup.models[0]
+  return preferred ? { provider: targetGroup.id, model: preferred.id } : undefined
 }
 
 export { detectRuntimeLogFailure } from '../runtime-log-failure.ts'

@@ -158,12 +158,22 @@ export class OpcRemoteService extends TypertRemoteService {
   private readonly configStore: OpcConfigStore
   private readonly host: Context
   private readonly previewServer: KnowledgePreviewServer
-  constructor(ctx: Context, options: { core: OpcCore; delivery: AppDelivery; configStore?: OpcConfigStore }) {
+  private readonly getEnterpriseDefaultModel?: () => { provider: string; model: string } | undefined
+  constructor(
+    ctx: Context,
+    options: {
+      core: OpcCore
+      delivery: AppDelivery
+      configStore?: OpcConfigStore
+      getEnterpriseDefaultModel?: () => { provider: string; model: string } | undefined
+    },
+  ) {
     super(ctx, 'opc')
-    const { core, delivery, configStore } = options
+    const { core, delivery, configStore, getEnterpriseDefaultModel } = options
     this.host = ctx
     this.core = core
     this.delivery = delivery
+    this.getEnterpriseDefaultModel = getEnterpriseDefaultModel
     this.previewServer = new KnowledgePreviewServer(() => this.core.auth.http.base.href, () => this.core.auth.token())
     ctx.effect(() => () => { void this.previewServer.dispose() })
     this.configStore = configStore ?? new OpcConfigStore(delivery.home, {
@@ -205,11 +215,17 @@ export class OpcRemoteService extends TypertRemoteService {
   @Remote
   async appModels(expectedContextId: string): Promise<string> {
     const scope = this.core.auth.contexts.captureApplication(expectedContextId)
+    const defaultModel = this.getEnterpriseDefaultModel?.()
     const groups = await Promise.all(this.host.llm.listProviders().map(async provider => {
       const models = await this.host.llm.listModels(provider.id).catch(() => [])
       const entries = await Promise.all(models.map(async model => {
         const resolved = await this.host.llm.resolveModelInfo(provider.id, model.id, scope.signal).catch(() => undefined)
-        return { id: model.id, name: model.name, reasoning: resolved?.reasoning }
+        return {
+          id: model.id,
+          name: model.name,
+          ...(defaultModel?.provider === provider.id && defaultModel.model === model.id ? { is_default: true } : {}),
+          reasoning: resolved?.reasoning,
+        }
       }))
       return { id: provider.id, name: provider.name, models: entries }
     }))
