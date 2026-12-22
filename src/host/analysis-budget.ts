@@ -199,6 +199,14 @@ export function resolveDefaultDeliveryModel(input: {
   return fallbackModel?.id ? { provider: fallbackGroup.id, model: fallbackModel.id } : undefined
 }
 
+export function needsFallbackRuntimeLogs(failureText?: string): boolean {
+  if (!failureText) return true
+  const marker = '[Container logs]\n'
+  const index = failureText.indexOf(marker)
+  if (index < 0) return true
+  return failureText.slice(index + marker.length).trim().length === 0
+}
+
 export function resolveFreshAgentOptions(
   primary?: ModelSelectionConfig,
   existingModel?: ModelSelectionConfig,
