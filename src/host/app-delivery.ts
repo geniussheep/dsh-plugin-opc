@@ -13,6 +13,7 @@ import { followsDeploymentAttempt, isBuildTimeout, type DeploymentAttemptProgres
 import { detectRuntimeLogFailure } from '../runtime-log-failure.ts'
 import type { OpcCore } from './core.ts'
 import { identityHash } from './context.ts'
+import { mergeFailureContext } from './analysis-budget.ts'
 import { resetPythonResolutionCache, resolvePythonInterpreter, workerEnv } from './python-runtime.ts'
 
 export const ROLLBACK_NOTICE = '回滚恢复代码与运行配置，不自动回退数据库/卷中的业务数据；旧代码和新数据兼容性仍需验证。'
@@ -1408,7 +1409,10 @@ export class AppDelivery {
       job.analysisMode = 'repair'
       job.failedRevision = job.revision || job.failedRevision
       const prevFailure = job.failureContext || job.error || ''
-      job.failureContext = (prevFailure && trimmedFeedback ? `${prevFailure}\n${trimmedFeedback}` : (trimmedFeedback || prevFailure)).slice(-24_000)
+      job.failureContext = mergeFailureContext({
+        currentFailure: prevFailure,
+        buildLog: trimmedFeedback,
+      })
       job.failedSnapshot = {
         artifactHashes: job.hashes,
         version: job.version,

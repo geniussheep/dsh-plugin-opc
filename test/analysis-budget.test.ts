@@ -13,6 +13,9 @@ import {
   AnalysisBudget,
   createDeliveryToolGuard,
   hasUsableSessionCwd,
+  compactBuildLogForFailure,
+  extractDiagnosticRuntimeLogs,
+  mergeFailureContext,
   needsFallbackRuntimeLogs,
   resolveDefaultDeliveryModel,
   resolveFreshAgentOptions,
@@ -396,4 +399,53 @@ test('needsFallbackRuntimeLogs detects missing or failed [Container logs] sectio
   assert.equal(needsFallbackRuntimeLogs('[Deployment]\n502\n[Container logs] runtime log request failed: HTTP 500'), true)
   assert.equal(needsFallbackRuntimeLogs('[Deployment]\n502\n[Container logs]\n   \n'), true)
   assert.equal(needsFallbackRuntimeLogs('[Deployment]\n502\n[Container logs]\n2026-12-22 INFO Spring Boot started'), false)
+})
+
+test('extractDiagnosticRuntimeLogs preserves root cause window and strips binary control prefixes', () => {
+  const startupNoise = Array.from({ length: 60 }, (_, i) => `\u0001\u0000\u0000\u00002026-12-22T06:57:40.${String(i).padStart(3, '0')}Z INFO Booting component ${i}`).join('\n')
+  const rootCause = [
+    '\u0002\u0000\u0000\u00002026-12-22T06:57:45.100Z ERROR org.springframework.boot.SpringApplication - Application run failed',
+    'org.springframework.beans.factory.BeanCreationException: Error creating bean with name \'authController\'',
+    'Caused by: java.lang.IllegalArgumentException: Could not resolve placeholder \'HR_MISSING_KEY\' in value "${HR_MISSING_KEY}"',
+  ].join('\n')
+  const stackTail = Array.from({ length: 300 }, (_, i) => `\tat org.springframework.beans.factory.support.Frame.call(Frame.java:${i})`).join('\n')
+  const raw = `${startupNoise}\n${rootCause}\n${stackTail}`
+
+  const extracted = extractDiagnosticRuntimeLogs(raw, 12_000)
+
+  assert.equal(extracted.includes('\u0001'), false)
+  assert.equal(extracted.includes('\u0002'), false)
+  assert.equal(extracted.includes('Could not resolve placeholder \'HR_MISSING_KEY\''), true)
+  assert.equal(extracted.includes('Frame.java:299'), true)
+  assert.equal(extracted.length <= 12_000, true)
+})
+
+test('compactBuildLogForFailure strips verbose Dockerfile layers after Build has finished successfully', () => {
+  const verboseSteps = Array.from({ length: 40 }, (_, i) => `[${i + 1}/40] RUN step ${i}`).join('\n')
+  const log = `${verboseSteps}\nBuild has finished successfully!\n[Runtime] 目标版本实例已运行 1/1\n[Deployment]\n应用入口返回 HTTP 502\n[Container logs]\nCaused by: missing env`
+
+  const compacted = compactBuildLogForFailure(log)
+
+  assert.equal(compacted.includes('[1/40] RUN step 0'), false)
+  assert.equal(compacted.includes('Build has finished successfully!'), true)
+  assert.equal(compacted.includes('[Deployment]'), true)
+  assert.equal(compacted.includes('Caused by: missing env'), true)
+})
+
+test('mergeFailureContext drops stale log-fetch error noise and prioritizes runtime diagnostics', () => {
+  const oldLog = [
+    '[1/12] FROM eclipse-temurin:17',
+    'Build has finished successfully!',
+    '[Container logs] invalid character \'I\' looking for beginning of value',
+  ].join('\n')
+  const merged = mergeFailureContext({
+    currentFailure: oldLog,
+    errorMessage: '应用容器未能持续运行',
+    buildLog: '[1/12] FROM eclipse-temurin:17\nBuild has finished successfully!\n[Deployment]\n应用容器启动后连续异常退出',
+    runtimeLogs: '2026-12-22T06:57:45Z ERROR Could not resolve placeholder HR_MISSING_KEY',
+  })
+
+  assert.equal(merged.includes('invalid character \'I\''), false)
+  assert.equal(merged.includes('HR_MISSING_KEY'), true)
+  assert.equal(merged.includes('应用容器启动后连续异常退出'), true)
 })

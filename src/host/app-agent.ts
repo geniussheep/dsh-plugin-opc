@@ -17,6 +17,7 @@ import {
   createDeliveryToolGuard,
   hasUsableSessionCwd,
   isMissingSessionResumeError,
+  mergeFailureContext,
   needsFallbackRuntimeLogs,
   resolveDefaultDeliveryModel,
   resolveFreshAgentOptions,
@@ -1015,14 +1016,14 @@ export function attachAppAgent(
         : undefined
 
       if (!assessment && (isRepair || (job.published && (previous?.error_message || previous?.build_log || runtimeLogs?.runtime_logs)))) {
-        const mergedFailure = [
-          job.failureContext,
-          !hasDeploymentLog && previous?.error_message,
-          !hasDeploymentLog && previous?.build_log?.slice(-8000),
-          runtimeLogs?.runtime_logs?.slice(-4000),
-        ].filter(Boolean).join('\n')
+        const mergedFailure = mergeFailureContext({
+          currentFailure: job.failureContext,
+          errorMessage: !hasDeploymentLog ? previous?.error_message : undefined,
+          buildLog: !hasDeploymentLog ? previous?.build_log : undefined,
+          runtimeLogs: runtimeLogs?.runtime_logs,
+        })
         if (mergedFailure) {
-          job.failureContext = await worker({ action: 'redact_feedback', root, text: mergedFailure.slice(-24_000) }, abort)
+          job.failureContext = await worker({ action: 'redact_feedback', root, text: mergedFailure }, abort)
         }
       }
 
