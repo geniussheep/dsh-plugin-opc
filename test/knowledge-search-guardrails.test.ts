@@ -114,3 +114,55 @@ test('KnowledgeToolFailures returns cached duplicate results with hint, caps per
 
   assert.doesNotThrow(() => failures.assertActive(agent, 'turn-1'))
 })
+
+test('KnowledgeScopes.searchTargets normalizes composite @ knowledge-base references in locked and unlocked modes', () => {
+  const contexts = new ContextStore()
+  contexts.replace({
+    issuer: 'https://aiwork.benlai.com',
+    subject: 'u1',
+    tenant: '10001',
+    spaces: ['10001', '220676'],
+    spacesDetail: [
+      { id: '10001', name: '人力行政中心' },
+      { id: '220676', name: '本来生活' },
+    ],
+    generation: 1,
+  })
+  const cid = contextId(contexts.current!)
+  const scopes = new KnowledgeScopes(contexts)
+  const kbId = '47e48066-4d4c-482a-a3d5-065221c981b3'
+  scopes.begin('s1', 't1', `[OPC 知识库](opc-kb:${cid}/10001/${kbId}) 考勤规则是什么`)
+
+  assert.deepEqual(
+    scopes.searchTargets('s1', 't1', undefined, `${cid}/10001/${kbId}`),
+    [{ tenant_id: '10001', knowledge_base_id: kbId }],
+  )
+  assert.deepEqual(
+    scopes.searchTargets('s1', 't1', undefined, `opc-kb:${cid}/10001/${kbId}`),
+    [{ tenant_id: '10001', knowledge_base_id: kbId }],
+  )
+  assert.deepEqual(
+    scopes.searchTargets('s1', 't1', undefined, `${cid}/${kbId}`),
+    [{ tenant_id: '10001', knowledge_base_id: kbId }],
+  )
+  assert.deepEqual(
+    scopes.searchTargets('s1', 't1', '人力行政中心', `${cid}/10001/${kbId}`),
+    [{ tenant_id: '10001', knowledge_base_id: kbId }],
+  )
+
+  for (const [spaceArg, kbArg] of [
+    [undefined, `${cid}/220676/${kbId}`],
+    ['本来生活', `${cid}/10001/${kbId}`],
+    [undefined, `${cid}/10001/other-kb`],
+  ] as const) {
+    assert.throws(
+      () => scopes.searchTargets('s1', 't1', spaceArg, kbArg),
+      (err: unknown) => (err as { code?: string }).code === 'SCOPE_MISMATCH',
+    )
+  }
+
+  assert.deepEqual(
+    scopes.searchTargets('s1', 't2', undefined, `${cid}/220676/${kbId}`),
+    [{ tenant_id: '220676', knowledge_base_id: kbId }],
+  )
+})

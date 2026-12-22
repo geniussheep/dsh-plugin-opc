@@ -4,6 +4,37 @@ interface Scope { tenantId: string; knowledgeBaseId: string; epoch: number }
 interface Turn { scopes: Scope[]; epoch: number; hits: Set<string> }
 interface SessionHit { tenantId: string; knowledgeBaseId?: string; epoch: number }
 
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+function normalizeKnowledgeBaseRef(raw?: string): { contextId?: string; tenantId?: string; knowledgeBaseId?: string } {
+  const trimmed = raw?.trim()
+  if (!trimmed) return {}
+  const withoutScheme = (trimmed.startsWith('opc-kb:') ? trimmed.slice(7) : trimmed).trim()
+  if (!withoutScheme) return {}
+  const triple = /^([a-f0-9]{32})\/([^/]+)\/([^/]+)$/.exec(withoutScheme)
+  if (triple) {
+    return {
+      contextId: triple[1],
+      tenantId: safeDecode(triple[2]),
+      knowledgeBaseId: safeDecode(triple[3]),
+    }
+  }
+  const pair = /^([a-f0-9]{32})\/([^/]+)$/.exec(withoutScheme)
+  if (pair) {
+    return {
+      contextId: pair[1],
+      knowledgeBaseId: safeDecode(pair[2]),
+    }
+  }
+  return { knowledgeBaseId: withoutScheme }
+}
+
 export class KnowledgeScopes {
   #pins = new Map<string, Scope>()
   #turns = new Map<string, Map<string, Turn>>()
@@ -73,16 +104,25 @@ export class KnowledgeScopes {
   }
   searchTargets(session: string, turn: string, space?: string, knowledgeBaseId?: string): Array<{ tenant_id: string; knowledge_base_id?: string }> | { all_spaces: true } {
     const resolvedSpace = this.resolveSpaceId(space)
+    const parsed = normalizeKnowledgeBaseRef(knowledgeBaseId)
+    if (parsed.contextId) this.contexts.capture(parsed.contextId)
     const scopes = this.scopesOf(session, turn)
     if (scopes.length > 0) {
-      const matched = scopes.filter(s => (!resolvedSpace || s.tenantId === resolvedSpace) && (!knowledgeBaseId || s.knowledgeBaseId === knowledgeBaseId))
+      if (resolvedSpace && parsed.tenantId && resolvedSpace !== parsed.tenantId) {
+        throw new OpcError('SCOPE_MISMATCH', '本轮已通过 @ 锁定知识库范围，请直接省略 space 和 knowledge_base_id，仅传 query 检索；不要跨空间或跨知识库试探。')
+      }
+      const targetSpace = resolvedSpace ?? parsed.tenantId
+      const targetKbId = parsed.knowledgeBaseId
+      const matched = scopes.filter(s => (!targetSpace || s.tenantId === targetSpace) && (!targetKbId || s.knowledgeBaseId === targetKbId))
       if (matched.length === 0) {
         throw new OpcError('SCOPE_MISMATCH', '本轮已通过 @ 锁定知识库范围，请直接省略 space 和 knowledge_base_id，仅传 query 检索；不要跨空间或跨知识库试探。')
       }
       return matched.map(s => ({ tenant_id: s.tenantId, knowledge_base_id: s.knowledgeBaseId }))
     }
-    if (resolvedSpace || knowledgeBaseId) {
-      return [{ tenant_id: resolvedSpace ?? this.contexts.capture().context.tenant, knowledge_base_id: knowledgeBaseId }]
+    const targetSpace = resolvedSpace ?? parsed.tenantId
+    const targetKbId = parsed.knowledgeBaseId
+    if (targetSpace || targetKbId) {
+      return [{ tenant_id: targetSpace ?? this.contexts.capture().context.tenant, knowledge_base_id: targetKbId }]
     }
     return { all_spaces: true as const }
   }
