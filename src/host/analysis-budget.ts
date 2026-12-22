@@ -207,6 +207,92 @@ export function needsFallbackRuntimeLogs(failureText?: string): boolean {
   return failureText.slice(index + marker.length).trim().length === 0
 }
 
+const RUNTIME_LOG_ERROR_RE = /(?:^|\s)(?:Caused by:|FATAL|ERROR|Exception\b|Traceback\b|panic:|Could not resolve placeholder|Error creating bean|Application run failed|SyntaxError:|TypeError:|ReferenceError:|ENOENT|ECONNREFUSED|exit code [1-9])/i
+
+function stripDockerControlChars(text: string): string {
+  let out = ''
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code >= 32 || code === 9 || code === 10 || code === 13) {
+      out += text[i]
+    }
+  }
+  return out
+}
+
+export function extractDiagnosticRuntimeLogs(raw?: string, maxChars = 12_000): string {
+  if (!raw) return ''
+  const cleaned = stripDockerControlChars(raw).trim()
+  if (cleaned.length <= maxChars) return cleaned
+  const lines = cleaned.split(/\r?\n/)
+  const errorIndex = lines.findIndex(line => RUNTIME_LOG_ERROR_RE.test(line))
+  if (errorIndex < 0) {
+    return cleaned.slice(-maxChars)
+  }
+  const headBudget = Math.floor(maxChars * 0.6)
+  const tailBudget = Math.max(1_000, maxChars - headBudget - 64)
+  const startLine = Math.max(0, errorIndex - 15)
+  const endLine = Math.min(lines.length, errorIndex + 60)
+  let rootWindow = lines.slice(startLine, endLine).join('\n')
+  if (rootWindow.length > headBudget) {
+    rootWindow = rootWindow.slice(0, headBudget)
+  }
+  const tail = cleaned.slice(-tailBudget)
+  if (endLine >= lines.length || rootWindow.includes(tail.slice(0, Math.min(120, tail.length)))) {
+    return `${rootWindow}\n${tail}`.slice(-maxChars)
+  }
+  return `${rootWindow}\n...\n${tail}`.slice(0, maxChars)
+}
+
+export function compactBuildLogForFailure(log?: string): string {
+  if (!log) return ''
+  const cleaned = stripDockerControlChars(log).trim()
+  const successMarker = 'Build has finished successfully!'
+  const markerIndex = cleaned.lastIndexOf(successMarker)
+  if (markerIndex < 0) {
+    return cleaned.length > 8_000 ? cleaned.slice(-8_000) : cleaned
+  }
+  return cleaned.slice(markerIndex)
+}
+
+const STALE_CONTAINER_LOG_ERROR_RE = /^\[Container logs\]\s+(?:invalid character\b|runtime log request failed\b|unavailable\b).*$/gm
+
+export function mergeFailureContext(input: {
+  currentFailure?: string
+  errorMessage?: string
+  buildLog?: string
+  runtimeLogs?: string
+}, maxChars = 24_000): string {
+  const cleanText = (text?: string): string => {
+    if (!text) return ''
+    return stripDockerControlChars(text)
+      .replace(STALE_CONTAINER_LOG_ERROR_RE, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+  }
+  const runtimeSection = input.runtimeLogs
+    ? `[Container logs]\n${extractDiagnosticRuntimeLogs(input.runtimeLogs, 12_000)}`
+    : ''
+  const buildSection = compactBuildLogForFailure(cleanText(input.buildLog))
+  const currentSection = compactBuildLogForFailure(cleanText(input.currentFailure))
+  const parts = [
+    currentSection,
+    cleanText(input.errorMessage),
+    buildSection && buildSection !== currentSection ? buildSection : '',
+  ].filter(Boolean)
+  if (!runtimeSection) {
+    const combined = parts.join('\n')
+    return combined.length > maxChars ? combined.slice(-maxChars) : combined
+  }
+  const reservedForRuntime = Math.min(12_500, runtimeSection.length + 1)
+  const prefixBudget = Math.max(0, maxChars - reservedForRuntime)
+  let prefix = parts.join('\n')
+  if (prefix.length > prefixBudget) {
+    prefix = prefix.slice(-prefixBudget)
+  }
+  return prefix ? `${prefix}\n${runtimeSection}` : runtimeSection.slice(-maxChars)
+}
+
 export function resolveFreshAgentOptions(
   primary?: ModelSelectionConfig,
   existingModel?: ModelSelectionConfig,
