@@ -17,6 +17,7 @@ import {
   createDeliveryToolGuard,
   hasUsableSessionCwd,
   isMissingSessionResumeError,
+  needsFallbackRuntimeLogs,
   resolveDefaultDeliveryModel,
   resolveFreshAgentOptions,
   resolvePersistentSessionCwd,
@@ -1009,7 +1010,7 @@ export function attachAppAgent(
       const previous = !assessment && (job.published || job.upgrade)
         ? await delivery.platform('/' + job.slug, appCtxId).catch(() => undefined)
         : undefined
-      const runtimeLogs = !assessment && job.published && !hasDeploymentLog
+      const runtimeLogs = !assessment && job.published && (!hasDeploymentLog || needsFallbackRuntimeLogs(job.failureContext))
         ? await delivery.platform('/' + job.slug + '/logs', appCtxId).catch(() => undefined)
         : undefined
 

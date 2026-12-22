@@ -13,6 +13,7 @@ import {
   AnalysisBudget,
   createDeliveryToolGuard,
   hasUsableSessionCwd,
+  needsFallbackRuntimeLogs,
   resolveDefaultDeliveryModel,
   resolveFreshAgentOptions,
   resolvePersistentSessionCwd,
@@ -387,4 +388,12 @@ test('attachAppAgent handles missing/busy session reuse and awaits enterprise de
   agentState = { status: 'idle', cwd: '/tmp' }
   await delivery.validateModelAvailability?.('empty-session', true, undefined)
   assert.equal(coldStartReady, true)
+})
+
+test('needsFallbackRuntimeLogs detects missing or failed [Container logs] sections', () => {
+  assert.equal(needsFallbackRuntimeLogs(undefined), true)
+  assert.equal(needsFallbackRuntimeLogs('[Deployment]\n502\n[Container logs] invalid character \'I\''), true)
+  assert.equal(needsFallbackRuntimeLogs('[Deployment]\n502\n[Container logs] runtime log request failed: HTTP 500'), true)
+  assert.equal(needsFallbackRuntimeLogs('[Deployment]\n502\n[Container logs]\n   \n'), true)
+  assert.equal(needsFallbackRuntimeLogs('[Deployment]\n502\n[Container logs]\n2026-12-22 INFO Spring Boot started'), false)
 })
