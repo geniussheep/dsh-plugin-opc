@@ -102,7 +102,7 @@ export const panel = {
   "panel.disable": "Disable",
   "panel.enable": "Enable",
   "panel.uninstall": "Uninstall",
-  "panel.aiCanInvokeConnectedEnterpriseMcp": "AI can invoke connected enterprise MCP services below. Click Tools & Debug to inspect schemas and test calls.",
+  "panel.aiCanInvokeConnectedEnterpriseMcp": "AI can invoke these enterprise MCP services directly (or via @ in chat). Click Tools & Debug to inspect schemas and test calls.",
   "panel.searchMcpServices": "Search MCP services",
   "panel.searchMcpServicesOrToolNames": "Search MCP services or tool names...",
   "panel.connected": "Connected",
