@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { OpcSettingsPanel } from '../src/client/OpcSettingsPanel.tsx'
+import { OpcSettingsPanel, getDesktopRelaunch } from '../src/client/OpcSettingsPanel.tsx'
+import { NoticeModal } from '../src/client/NoticeModal.tsx'
 
 test('OpcSettingsPanel omits app domain root input and apps.example.com placeholder', () => {
   const html = renderToStaticMarkup(
@@ -17,4 +18,57 @@ test('OpcSettingsPanel omits app domain root input and apps.example.com placehol
   assert.ok(!html.includes('-domain-root'))
   assert.ok(!html.includes('apps.example.com'))
   assert.ok(!html.includes('应用内网根域名后缀'))
+})
+
+test('NoticeModal renders a borderless ✕ header close button and a single footer close button by default', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(NoticeModal, {
+      open: true,
+      variant: 'success',
+      message: '平台配置已保存并立即生效。',
+      onClose: () => {},
+    }),
+  )
+  assert.ok(html.includes('>✕</button>'))
+  assert.equal((html.match(/>关闭</g) ?? []).length, 1)
+})
+
+test('NoticeModal omits default footer close button when hideDefaultClose is true', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(NoticeModal, {
+      open: true,
+      variant: 'success',
+      message: '平台配置已保存并立即生效。',
+      onClose: () => {},
+      hideDefaultClose: true,
+      actions: React.createElement(
+        React.Fragment,
+        null,
+        React.createElement('button', { type: 'button' }, '稍后'),
+        React.createElement('button', { type: 'button' }, '立即重启 WorkOPC'),
+      ),
+    }),
+  )
+  assert.ok(html.includes('>✕</button>'))
+  assert.ok(html.includes('>稍后</button>'))
+  assert.ok(html.includes('>立即重启 WorkOPC</button>'))
+  assert.equal((html.match(/>关闭</g) ?? []).length, 0)
+})
+
+test('getDesktopRelaunch returns dshDesktop.relaunch only when available as a function', () => {
+  const target = globalThis as { dshDesktop?: { relaunch?: unknown } }
+  const previous = target.dshDesktop
+  try {
+    target.dshDesktop = undefined
+    assert.equal(getDesktopRelaunch(), undefined)
+    const relaunch = async () => {}
+    target.dshDesktop = { relaunch }
+    assert.equal(getDesktopRelaunch(), relaunch)
+  } finally {
+    if (previous === undefined) {
+      delete target.dshDesktop
+    } else {
+      target.dshDesktop = previous
+    }
+  }
 })

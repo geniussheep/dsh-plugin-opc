@@ -6,6 +6,8 @@ export const settings = {
   "settings.defaultContainerPortMustBeAn": "应用默认容器端口必须为 1 至 65535 的整数",
   "settings.settingsSavedSinceThePlatformGateway": "平台配置已保存并生效。由于切换了统一平台网关，请返回主界面重新登录企业微信 / SSO 账号。",
   "settings.settingsSavedAndApplied": "平台配置已保存并立即生效。",
+  "settings.later": "稍后",
+  "settings.restartWorkOpcNow": "立即重启 WorkOPC",
   "settings.failedToSaveOpcSettings": "保存 OPC 平台配置失败",
   "settings.opcPlatformSettings": "OPC 平台配置",
   "settings.configureTheUnifiedOpcServerGateway": "配置 OPC 统一服务端网关与服务地址，支持切换企业正式、预发与私有化环境。",

@@ -201,8 +201,27 @@ export function AppDeleteModal({
             <span className="oa-pill">{stepLabel}</span>
           </div>
           {stage !== 'exporting' && stage !== 'deleting' && (
-            <button type="button" className="oa-btn oa-btn-xs" onClick={onClose} aria-label={t("common.close")}>
-              {t("common.close")}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t("common.close")}
+              style={{
+                width: 28,
+                height: 28,
+                padding: 0,
+                borderRadius: 6,
+                border: 'none',
+                background: 'transparent',
+                color: '#64748b',
+                fontSize: 16,
+                lineHeight: 1,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+              }}
+            >
+              ✕
             </button>
           )}
         </div>
