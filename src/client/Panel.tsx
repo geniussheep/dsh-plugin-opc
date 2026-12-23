@@ -1098,7 +1098,6 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
   const [hasSearchedDoc, setHasSearchedDoc] = useState(false)
   const [searchingDoc, setSearchingDoc] = useState(false)
   const [mcpSearch, setMcpSearch] = useState('')
-  const [mcpFilter, setMcpFilter] = useState<'all' | 'connected' | 'unmounted'>('all')
   const [selectedMcpServiceKey, setSelectedMcpServiceKey] = useState<string | null>(null)
   const [listPage, setListPage] = useState(1)
   const [hitPage, setHitPage] = useState(1)
@@ -1187,7 +1186,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
   }, [api, kind, q])
 
   useEffect(() => {
-    epoch.current++; setItems([]); setKnowledgeFilter('all'); setIncludesSharedKnowledge(null); setHits([]); setHitPage(1); setDoc(''); setDocTitle(''); setActiveDoc(null); setServices([]); setKb(''); setDocQuery(''); setHasSearchedDoc(false); setSearchingDoc(false); setMcpSearch(''); setMcpFilter('all'); setSelectedMcpServiceKey(null); setListPage(1); setFilter('all'); setBusy(false); setError('')
+    epoch.current++; setItems([]); setKnowledgeFilter('all'); setIncludesSharedKnowledge(null); setHits([]); setHitPage(1); setDoc(''); setDocTitle(''); setActiveDoc(null); setServices([]); setKb(''); setDocQuery(''); setHasSearchedDoc(false); setSearchingDoc(false); setMcpSearch(''); setSelectedMcpServiceKey(null); setListPage(1); setFilter('all'); setBusy(false); setError('')
     if (state.signedIn) void run(load)
   }, [state.context?.contextId, sessionId, kind])
 
@@ -1879,7 +1878,6 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
           const spaceLabel = info.ownerName
             ? `${info.isShared ? `共享自 ${info.ownerName}` : info.ownerName}${info.isShared && selectedService.permission === 'viewer' ? ' · 只读' : ''}`
             : ''
-          const mounted = Boolean(state.mountedServices?.includes(serviceId))
           return (
             <McpServiceDetail
               api={api}
@@ -1887,27 +1885,12 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
               contextId={context.contextId}
               tenantId={serviceTenant}
               spaceLabel={spaceLabel}
-              connection={state.mcpConnections?.[serviceId]}
-              mountAvailable={Boolean(state.mountAvailable)}
-              mounted={mounted}
-              busy={busy}
-              onToggleMount={action(() => mounted
-                ? api.unmountMcpService(serviceId, context.contextId)
-                : api.mountMcpService(serviceId, context.contextId, serviceTenant),
-              )}
               onBack={() => setSelectedMcpServiceKey(null)}
             />
           )
         }
 
-        const connectedCount = services.filter(s => state.mountedServices?.includes(String(s.service_id))).length
-        const unmountedCount = services.length - connectedCount
         const filteredServices = services.filter(service => {
-          const isMounted = state.mountedServices?.includes(String(service.service_id))
-          if (mcpFilter === 'connected') return isMounted
-          if (mcpFilter === 'unmounted') return !isMounted
-          return true
-        }).filter(service => {
           if (!mcpSearch.trim()) return true
           const term = mcpSearch.trim().toLowerCase()
           const name = String(service.name ?? service.service_id).toLowerCase()
@@ -1954,31 +1937,6 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
             </button>
           </div>
 
-          <div className="s2-pills-row">
-            <span className="s2-pills-label">{t("panel.filter_2")}</span>
-            <button
-              type="button"
-              className={`s2-pill ${mcpFilter === 'all' ? 'active' : ''}`}
-              onClick={() => { setMcpFilter('all'); setListPage(1) }}
-            >
-              {t("panel.all_2")} ({services.length})
-            </button>
-            <button
-              type="button"
-              className={`s2-pill ${mcpFilter === 'connected' ? 'active' : ''}`}
-              onClick={() => { setMcpFilter('connected'); setListPage(1) }}
-            >
-              {t("panel.connected")} ({connectedCount})
-            </button>
-            <button
-              type="button"
-              className={`s2-pill ${mcpFilter === 'unmounted' ? 'active' : ''}`}
-              onClick={() => { setMcpFilter('unmounted'); setListPage(1) }}
-            >
-              {t("panel.unmounted")} ({unmountedCount})
-            </button>
-          </div>
-
           <div className="cards-grid">
             {pageItems.map(service => {
               const serviceId = String(service.service_id)
@@ -1986,7 +1944,6 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
               const serviceKey = `${serviceTenant}:${serviceId}`
               const toolCount = Array.isArray(service.tools) ? service.tools.length : 0
               const description = String(service.description ?? '').trim()
-              const mounted = Boolean(state.mountedServices?.includes(serviceId))
               const info = resolveSpaceInfo(
                 serviceTenant,
                 typeof service.tenant_name === 'string' ? service.tenant_name : undefined,
@@ -2000,11 +1957,6 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                       <div className="card-icon" style={{ background: '#faf5ff', borderColor: '#e9d5ff', color: '#9333ea' }}>🔌</div>
                       <h3 className="card-title">{String(service.name ?? service.service_id)}</h3>
                     </div>
-                    {state.mcpConnections?.[serviceId] && (
-                      <span className={`badge ${state.mcpConnections[serviceId].state === 'connected' ? 'badge-ok' : ''}`}>
-                        {state.mcpConnections[serviceId].state === 'connected' ? t("panel.mcp.connected", { n: state.mcpConnections[serviceId].toolCount }) : state.mcpConnections[serviceId].state}
-                      </span>
-                    )}
                   </div>
                   <div className="mcp-card-meta">
                     {info.ownerName && (
@@ -2023,19 +1975,6 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                     >
                       {t("panel.toolsAndDebug", { n: toolCount })}
                     </button>
-                    {state.mountAvailable && (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        style={mounted ? {} : { background: '#0f172a', color: '#ffffff', borderColor: '#0f172a' }}
-                        onClick={action(() => mounted
-                          ? api.unmountMcpService(serviceId, context.contextId)
-                          : api.mountMcpService(serviceId, context.contextId, serviceTenant),
-                        )}
-                      >
-                        {mounted ? t("panel.mcp.unmount") : t("panel.mcp.mount")}
-                      </button>
-                    )}
                   </div>
                 </article>
               )

@@ -359,11 +359,6 @@ export function McpServiceDetail({
   contextId,
   tenantId,
   spaceLabel,
-  connection,
-  mountAvailable,
-  mounted,
-  busy,
-  onToggleMount,
   onBack,
 }: {
   api: OpcApi
@@ -371,11 +366,6 @@ export function McpServiceDetail({
   contextId: string
   tenantId: string
   spaceLabel: string
-  connection?: { state: string; toolCount: number }
-  mountAvailable: boolean
-  mounted: boolean
-  busy: boolean
-  onToggleMount: () => void
   onBack: () => void
 }) {
   const { t } = useI18n()
@@ -506,26 +496,9 @@ export function McpServiceDetail({
             <div className="card-icon" style={{ background: '#faf5ff', borderColor: '#e9d5ff', color: '#9333ea' }}>🔌</div>
             <h2 className="mcp-detail-title">{serviceName}</h2>
             {spaceLabel && <span className="badge">{spaceLabel}</span>}
-            {connection && (
-              <span className={`badge ${connection.state === 'connected' ? 'badge-ok' : ''}`}>
-                {connection.state === 'connected' ? t("panel.mcp.connected", { n: connection.toolCount }) : connection.state}
-              </span>
-            )}
           </div>
           {serviceDescription && <p className="mcp-detail-desc">{serviceDescription}</p>}
         </div>
-        {mountAvailable && (
-          <div className="mcp-detail-top-actions">
-            <button
-              type="button"
-              disabled={busy}
-              style={mounted ? {} : { background: '#0f172a', color: '#ffffff', borderColor: '#0f172a' }}
-              onClick={onToggleMount}
-            >
-              {mounted ? t("panel.mcp.unmount") : t("panel.mcp.mount")}
-            </button>
-          </div>
-        )}
       </div>
 
       {tools.length === 0 ? (

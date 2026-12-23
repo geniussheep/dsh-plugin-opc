@@ -100,7 +100,7 @@ export const panel = {
   "panel.disable": "停用",
   "panel.enable": "启用",
   "panel.uninstall": "卸载",
-  "panel.aiCanInvokeConnectedEnterpriseMcp": "AI 可按权限调用以下企业服务（已自动挂载并保持连接），点击「工具与调试」可查看工具定义并在线调试。",
+  "panel.aiCanInvokeConnectedEnterpriseMcp": "AI 可按权限直接调用以下企业 MCP 服务（支持在对话中 @ 指定），点击「工具与调试」可查看工具定义并在线调试。",
   "panel.searchMcpServices": "搜索 MCP 服务",
   "panel.searchMcpServicesOrToolNames": "输入关键词查找企业 MCP 服务或工具名称...",
   "panel.connected": "已连接",

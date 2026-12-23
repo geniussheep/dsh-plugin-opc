@@ -4,6 +4,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { OpcSettingsPanel, getDesktopRelaunch } from '../src/client/OpcSettingsPanel.tsx'
 import { NoticeModal } from '../src/client/NoticeModal.tsx'
+import { McpServiceDetail } from '../src/client/McpServiceDetail.tsx'
 
 test('OpcSettingsPanel omits app domain root input and apps.example.com placeholder', () => {
   const html = renderToStaticMarkup(
@@ -71,4 +72,24 @@ test('getDesktopRelaunch returns dshDesktop.relaunch only when available as a fu
       target.dshDesktop = previous
     }
   }
+})
+
+test('McpServiceDetail omits DSH mount button and connection badge', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(McpServiceDetail as unknown as React.ComponentType<Record<string, unknown>>, {
+      api: {} as never,
+      service: { service_id: 'svc-1', name: '来福基础服务', tools: [{ name: 'search', description: 'query' }] },
+      contextId: 'ctx-1',
+      tenantId: '10001',
+      spaceLabel: '技术交付中心',
+      mountAvailable: true,
+      mounted: false,
+      busy: false,
+      onToggleMount: () => {},
+      onBack: () => {},
+    }),
+  )
+  assert.ok(html.includes('来福基础服务'))
+  assert.ok(!html.includes('挂载到 DSH'))
+  assert.ok(!html.includes('卸载'))
 })
