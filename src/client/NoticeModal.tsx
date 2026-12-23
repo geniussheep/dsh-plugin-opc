@@ -9,6 +9,7 @@ export function NoticeModal({
   message,
   onClose,
   actions,
+  hideDefaultClose,
 }: {
   open: boolean
   variant?: 'error' | 'warning' | 'info' | 'success'
@@ -16,6 +17,7 @@ export function NoticeModal({
   message: string
   onClose: () => void
   actions?: React.ReactNode
+  hideDefaultClose?: boolean
 }) {
   const { t } = useI18n()
 
@@ -95,16 +97,22 @@ export function NoticeModal({
             onClick={onClose}
             aria-label={t("common.close")}
             style={{
-              padding: '4px 10px',
+              width: 28,
+              height: 28,
+              padding: 0,
               borderRadius: 6,
-              border: '1px solid #cbd5e1',
-              background: '#ffffff',
-              color: '#334155',
-              fontSize: 12,
+              border: 'none',
+              background: 'transparent',
+              color: '#64748b',
+              fontSize: 16,
+              lineHeight: 1,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               cursor: 'pointer',
             }}
           >
-            {t("common.close")}
+            ✕
           </button>
         </div>
 
@@ -135,22 +143,24 @@ export function NoticeModal({
           }}
         >
           {actions}
-          <button
-            type="button"
-            onClick={onClose}
-            style={{
-              padding: '6px 14px',
-              borderRadius: 8,
-              border: '1px solid #2563eb',
-              background: '#2563eb',
-              color: '#ffffff',
-              fontSize: 12.5,
-              fontWeight: 500,
-              cursor: 'pointer',
-            }}
-          >
-            {t("common.close")}
-          </button>
+          {!hideDefaultClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              style={{
+                padding: '6px 14px',
+                borderRadius: 8,
+                border: '1px solid #2563eb',
+                background: '#2563eb',
+                color: '#ffffff',
+                fontSize: 12.5,
+                fontWeight: 500,
+                cursor: 'pointer',
+              }}
+            >
+              {t("common.close")}
+            </button>
+          )}
         </div>
       </div>
     </div>

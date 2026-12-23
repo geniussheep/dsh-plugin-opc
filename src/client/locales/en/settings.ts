@@ -8,6 +8,8 @@ export const settings = {
   "settings.defaultContainerPortMustBeAn": "Default container port must be an integer between 1 and 65535",
   "settings.settingsSavedSinceThePlatformGateway": "Settings saved. Since the Platform Gateway changed, please sign in again.",
   "settings.settingsSavedAndApplied": "Settings saved and applied.",
+  "settings.later": "Later",
+  "settings.restartWorkOpcNow": "Restart WorkOPC Now",
   "settings.failedToSaveOpcSettings": "Failed to save OPC settings",
   "settings.opcPlatformSettings": "OPC Platform Settings",
   "settings.configureTheUnifiedOpcServerGateway": "Configure the unified OPC server gateway and deployment defaults.",

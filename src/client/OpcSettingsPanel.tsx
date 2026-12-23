@@ -4,6 +4,11 @@ import { useI18n } from './i18n.tsx'
 import { NoticeModal } from './NoticeModal.tsx'
 import { DEFAULT_WORKBENCH_NAME, setWorkbenchName as syncWorkbenchName } from './workbench-name.ts'
 
+export function getDesktopRelaunch(): (() => Promise<void>) | undefined {
+  const relaunch = (globalThis as { dshDesktop?: { relaunch?: unknown } }).dshDesktop?.relaunch
+  return typeof relaunch === 'function' ? (relaunch as () => Promise<void>) : undefined
+}
+
 const settingsCss = `
 .opc-settings-wrap {
   max-width: 720px;
@@ -373,6 +378,47 @@ export function OpcSettingsPanel({
         variant={notice?.kind === 'ok' ? 'success' : 'info'}
         message={notice?.text || ''}
         onClose={() => setNotice(null)}
+        hideDefaultClose={Boolean(notice?.kind === 'ok' && getDesktopRelaunch())}
+        actions={(() => {
+          const desktopRelaunch = notice?.kind === 'ok' ? getDesktopRelaunch() : undefined
+          if (!desktopRelaunch) return undefined
+          return (
+            <>
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#334155',
+                  fontSize: 12.5,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+              >
+                {t("settings.later")}
+              </button>
+              <button
+                type="button"
+                onClick={() => { void desktopRelaunch() }}
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: 8,
+                  border: '1px solid #2563eb',
+                  background: '#2563eb',
+                  color: '#ffffff',
+                  fontSize: 12.5,
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+              >
+                {t("settings.restartWorkOpcNow")}
+              </button>
+            </>
+          )
+        })()}
       />
 
       <section className="opc-settings-card">
