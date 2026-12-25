@@ -233,11 +233,10 @@ export function OpcForceLoginGate({ api, isWorkOpcHost }: OpcForceLoginGateProps
   useLayoutEffect(() => {
     if (!shouldGate) return
     const appRoot = document.getElementById('root')
-    if (!appRoot) return
-    const previousInert = appRoot.inert
+    if (!appRoot || appRoot.inert) return
     appRoot.inert = true
     return () => {
-      appRoot.inert = previousInert
+      appRoot.inert = false
     }
   }, [shouldGate])
 

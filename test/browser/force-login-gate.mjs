@@ -202,3 +202,70 @@ test('force login gate stays hidden when requireLogin is false', async () => {
     await browser.close()
   }
 })
+
+test('force login gate never re-applies stale inert set by another overlay on startup', async () => {
+  const result = await build({
+    stdin: {
+      resolveDir: fileURLToPath(new URL('../..', import.meta.url)),
+      loader: 'jsx',
+      contents: `
+        import React from 'react'
+        import { createRoot } from 'react-dom/client'
+        import { OpcForceLoginGate } from './src/client/OpcForceLoginGate.tsx'
+        import { LocaleProvider } from './src/client/i18n.tsx'
+
+        let resolveState
+        const statePromise = new Promise(resolve => { resolveState = resolve })
+        window.__resolveState = payload => resolveState(JSON.stringify(payload))
+        const api = {
+          state: () => statePromise,
+          async *watchState(signal) {
+            await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+          },
+          startLogin: async () => JSON.stringify({ authorizeUrl: 'https://aiwork.benlai.com/auth' }),
+          cancelLogin: async () => {},
+        }
+        createRoot(document.querySelector('#overlay-slot')).render(
+          <LocaleProvider>
+            <OpcForceLoginGate api={api} isWorkOpcHost={true} />
+          </LocaleProvider>
+        )
+      `,
+    },
+    bundle: true,
+    write: false,
+  })
+  const browser = await chromium.launch({
+    executablePath,
+    args: ['--disable-breakpad', '--disable-crash-reporter'],
+  })
+  try {
+    const page = await browser.newPage()
+    await page.setContent('<div id="root"><button type="button" id="ws-btn">Workspace</button><div id="overlay-slot"></div></div>')
+    await page.evaluate(() => {
+      window.__workspaceClicks = 0
+      document.getElementById('ws-btn').addEventListener('click', () => {
+        window.__workspaceClicks += 1
+      })
+      document.getElementById('root').inert = true
+    })
+    await page.addScriptTag({ content: result.outputFiles[0].text })
+    await page.locator('.opc-force-login-gate').waitFor({ state: 'visible' })
+    await page.evaluate(() => {
+      document.getElementById('root').inert = false
+      window.__resolveState({
+        requireLogin: true,
+        signedIn: true,
+        authStatus: 'signed_in',
+        loginInProgress: false,
+        context: { subject: 'alice', tenant: 't1', spaces: ['t1'], contextId: 'ctx1' },
+      })
+    })
+    await page.locator('.opc-force-login-gate').waitFor({ state: 'detached' })
+    assert.equal(await page.evaluate(() => document.getElementById('root')?.inert), false)
+    await page.locator('#ws-btn').click({ timeout: 2000 })
+    assert.equal(await page.evaluate(() => window.__workspaceClicks), 1)
+  } finally {
+    await browser.close()
+  }
+})
