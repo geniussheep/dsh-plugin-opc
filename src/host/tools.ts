@@ -252,7 +252,7 @@ export function registerTools(ctx: Context, core: OpcCore): void {
     },
   })))
   ctx.effect(() => ctx.tools.register(defineTool({
-    name: 'opc_mcp_invoke', description: '调用企业目录中的 MCP 工具。支持通过 service_id 传入服务中文名；同一会话曾 @ 过多个 MCP 时可省略 service_id 自动按 tool_name 路由。写操作或高敏工具需用户审批，调用结果未知时禁止自动重试。',
+    name: 'opc_mcp_invoke', description: '调用企业目录中的 MCP 工具。支持通过 service_id 传入服务中文名；省略 service_id 时可自动沿用会话 @ 或按 tool_name 唯一匹配服务。写操作或高敏工具需用户审批，调用结果未知时禁止自动重试。',
     parameters: { ...mcpServiceParameters, tool_name: { type: 'string', required: true }, arguments: { type: 'object', additionalProperties: true } }, output,
     async execute(args, exec) {
       const agent = exec.agent

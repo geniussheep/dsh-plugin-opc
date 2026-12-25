@@ -148,6 +148,24 @@ export async function resolveMcpTarget(core: OpcCore, input: { service_id?: stri
     }
   }
 
+  if (!serviceId && options?.toolName) {
+    const body = await core.listMcpServices()
+    captured.assertCurrent()
+    signal.throwIfAborted()
+    const rows = (body.data as { services?: Record<string, unknown>[] } | undefined)?.services ?? []
+    const toolMatches = rows.filter(svc =>
+      typeof svc.service_id === 'string' && typeof svc.tenant_id === 'string' &&
+      captured.context.spaces.includes(svc.tenant_id) && (!tenantId || svc.tenant_id === tenantId) &&
+      serviceHasTool(svc, options.toolName!))
+    if (toolMatches.length === 1) {
+      const svc = toolMatches[0]
+      return { serviceId: String(svc.service_id), tenantId: String(svc.tenant_id), contextId: currentId, service: svc }
+    }
+    if (toolMatches.length > 1) {
+      throw new OpcError('MCP_SERVICE_REQUIRED', `匹配到多个提供工具 ${options.toolName} 的 MCP 服务：${formatServiceCandidates(toolMatches)}，请通过 service_id（支持服务名）或 @ 指定具体服务。`)
+    }
+  }
+
   if (!serviceId) throw new OpcError('MCP_SERVICE_REQUIRED', '请先 @ 选择 MCP 服务，或指定服务 ID 或服务名称。')
   if (tenantId && !captured.context.spaces.includes(tenantId)) throw new OpcError('SPACE_FORBIDDEN')
   const looksLikeUuid = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(serviceId)

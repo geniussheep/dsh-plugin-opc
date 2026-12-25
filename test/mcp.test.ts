@@ -946,3 +946,55 @@ test('callDirectMcp distinguishes HTTP 401/403, HTTP 502, and network VPN/DNS fa
     { code: 'MCP_DIRECT_CONNECTION_FAILED', message: /域名|VPN/ },
   )
 })
+
+test('MCP invoke without @ mention or service_id falls back to catalog lookup by tool_name', async () => {
+  const svcA = 'aaaaaaaa-1111-1111-1111-111111111111'
+  const svcB = 'bbbbbbbb-2222-2222-2222-222222222222'
+  const calls: Record<string, unknown>[] = []
+  const grant: StoredGrant = { refreshToken: 'refresh', platformBaseUrl: 'https://platform.example/', lastContext: {
+    issuer: 'https://platform.example', subject: 'alice', tenant: 'a', spaces: ['a', 'b'], generation: 1,
+  } }
+  const auth = new AuthManager(new PlatformHttp('https://platform.example', 1000, async (url, init) => {
+    const path = new URL(String(url)).pathname
+    const body = JSON.parse(String(init?.body ?? '{}'))
+    if (path.endsWith('/refresh')) return Response.json({ access_token: 'access', refresh_token: 'new', expires_in: 900, subject: 'alice', spaces: ['a', 'b'], tenant: 'a' })
+    if (path.endsWith('/session')) return Response.json({ spaces: ['a', 'b'] })
+    if (path.endsWith('/services')) return Response.json({ data: { services: [
+      { service_id: svcA, name: '投标系统平台账号查询', tenant_id: 'a', tools: [{ name: 'searchPublicPlatformAccounts', input_schema: { type: 'object' } }, { name: 'shared_lookup', input_schema: { type: 'object' } }] },
+      { service_id: svcB, name: '另一服务', tenant_id: 'b', tools: [{ name: 'shared_lookup', input_schema: { type: 'object' } }] },
+    ] } })
+    assert.ok(path.endsWith('/invoke'))
+    calls.push(body)
+    return Response.json({ result: { ok: true, service: body.service_id } })
+  }), { read: async () => grant, write: async () => {}, delete: async () => {} }, async () => {})
+  await auth.restore()
+  try {
+    const core = new OpcCore(auth, process.cwd())
+    const tools = new Map<string, ToolDefinition>()
+    const events = [{ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '国e平台的账号密码你知道吗' }] } }]
+    const agent = { session: { id: 'no-mention', snapshotEvents: () => events } }
+    const ctx = {
+      agents: { turnBoundaryOf: () => ({ openTurnStartSeq: 0 }) },
+      on() {},
+      effect: (callback: () => void) => callback(),
+      tools: { register: (tool: ToolDefinition) => tools.set(tool.name, tool) },
+      approval: { overrideOf: () => 'ask', request: async () => 'allowed-once' },
+    } as unknown as Context
+    const exec = { agent, signal: new AbortController().signal } as unknown as ToolRunContext
+    registerTools(ctx, core)
+
+    const invoke = tools.get('opc_mcp_invoke')!
+    await invoke.execute({ tool_name: 'searchPublicPlatformAccounts', arguments: { q: '国e平台' } }, exec)
+    assert.equal(calls.at(-1)?.service_id, svcA)
+    assert.equal(calls.at(-1)?.tenant_id, 'a')
+
+    const ambiguousErr = await invoke.execute({ tool_name: 'shared_lookup', arguments: {} }, exec).catch(err => err)
+    assert.equal(ambiguousErr.code, 'MCP_SERVICE_REQUIRED')
+    assert.match(ambiguousErr.message, /投标系统平台账号查询/)
+    assert.match(ambiguousErr.message, /另一服务/)
+
+    await assert.rejects(invoke.execute({ tool_name: 'non_existent_tool', arguments: {} }, exec), { code: 'MCP_SERVICE_REQUIRED' })
+  } finally {
+    await auth.dispose()
+  }
+})
