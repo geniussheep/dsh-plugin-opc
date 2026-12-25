@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { AuthState, OpcApi } from './api.ts'
 import { useI18n } from './i18n.tsx'
 
@@ -306,7 +307,7 @@ export function OpcForceLoginGate({ api, isWorkOpcHost }: OpcForceLoginGateProps
   const gatewayUrl = auth.opcConfig?.platformBaseUrl
   const errorText = localError || auth.loginError?.message || auth.restoreError?.message
 
-  return (
+  const gate = (
     <div className="opc-force-login-gate" role="dialog" aria-modal="true" data-auth-status={authStatus}>
       <style>{forceLoginStyles}</style>
       <div className="opc-force-login-drag" data-window-drag aria-hidden="true" />
@@ -407,4 +408,6 @@ export function OpcForceLoginGate({ api, isWorkOpcHost }: OpcForceLoginGateProps
       </div>
     </div>
   )
+  if (typeof document === 'undefined' || !document.body) return gate
+  return createPortal(gate, document.body)
 }

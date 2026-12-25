@@ -59,8 +59,7 @@ async function bundleHarness() {
           current = next
           listener?.(next)
         }
-        const host = document.createElement('div')
-        document.body.appendChild(host)
+        const host = document.querySelector('#overlay-slot')
         createRoot(host).render(
           <LocaleProvider>
             <OpcForceLoginGate api={api} isWorkOpcHost={Boolean(window.__isWorkOpcHost)} />
@@ -82,7 +81,7 @@ test('force login gate handles restoring, restore_failed, signed_out, login flow
   })
   try {
     const page = await browser.newPage()
-    await page.setContent('<div id="root"><button type="button">Workspace</button></div>')
+    await page.setContent('<div id="root"><button type="button">Workspace</button><div id="overlay-slot"></div></div>')
     await page.addStyleTag({
       content: `
         body { --dsw-alias-bg-base: rgb(255, 255, 255); --dsw-alias-label-primary: rgb(15, 23, 42); }
@@ -103,6 +102,11 @@ test('force login gate handles restoring, restore_failed, signed_out, login flow
     await page.addScriptTag({ content: script })
     await page.locator('.opc-force-login-gate').waitFor({ state: 'visible' })
     assert.equal(await page.evaluate(() => document.getElementById('root')?.inert), true)
+    assert.equal(await page.evaluate(() => {
+      const gate = document.querySelector('.opc-force-login-gate')
+      const root = document.getElementById('root')
+      return gate !== null && root !== null && !root.contains(gate)
+    }), true)
     assert.match(await page.locator('.opc-force-login-gate').innerText(), /正在恢复|Restoring/)
 
     await page.evaluate(() => {
@@ -179,7 +183,7 @@ test('force login gate stays hidden when requireLogin is false', async () => {
   })
   try {
     const page = await browser.newPage()
-    await page.setContent('<div id="root"><button type="button">Workspace</button></div>')
+    await page.setContent('<div id="root"><button type="button">Workspace</button><div id="overlay-slot"></div></div>')
     await page.evaluate(() => {
       window.__isWorkOpcHost = false
       window.__initialState = {
