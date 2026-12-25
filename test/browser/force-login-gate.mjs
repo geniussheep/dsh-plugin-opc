@@ -250,7 +250,8 @@ test('force login gate never re-applies stale inert set by another overlay on st
       document.getElementById('root').inert = true
     })
     await page.addScriptTag({ content: result.outputFiles[0].text })
-    await page.locator('.opc-force-login-gate').waitFor({ state: 'visible' })
+    await page.waitForTimeout(80)
+    assert.equal(await page.locator('.opc-force-login-gate').count(), 0)
     await page.evaluate(() => {
       document.getElementById('root').inert = false
       window.__resolveState({
@@ -261,7 +262,8 @@ test('force login gate never re-applies stale inert set by another overlay on st
         context: { subject: 'alice', tenant: 't1', spaces: ['t1'], contextId: 'ctx1' },
       })
     })
-    await page.locator('.opc-force-login-gate').waitFor({ state: 'detached' })
+    await page.waitForTimeout(80)
+    assert.equal(await page.locator('.opc-force-login-gate').count(), 0)
     assert.equal(await page.evaluate(() => document.getElementById('root')?.inert), false)
     await page.locator('#ws-btn').click({ timeout: 2000 })
     assert.equal(await page.evaluate(() => window.__workspaceClicks), 1)

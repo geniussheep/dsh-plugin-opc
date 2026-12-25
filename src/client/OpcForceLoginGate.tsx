@@ -211,7 +211,7 @@ export function OpcForceLoginGate({ api, isWorkOpcHost }: OpcForceLoginGateProps
     }
   }, [api])
 
-  const shouldGate = loaded ? (auth.requireLogin === true && !auth.signedIn) : isWorkOpcHost
+  const shouldGate = loaded && auth.requireLogin === true && !auth.signedIn
 
   useEffect(() => {
     if (!shouldGate || auth.authStatus !== 'restore_failed' || !api.retryRestore) return
@@ -403,31 +403,35 @@ export function OpcForceLoginGate({ api, isWorkOpcHost }: OpcForceLoginGateProps
           </div>
         )}
 
-        <button
-          type="button"
-          className="opc-force-login-link"
-          onClick={() => {
-            setGatewayOpen(prev => !prev)
-            setGatewayNotice(null)
-            if (gatewayUrl && !gatewayInput) setGatewayInput(gatewayUrl)
-          }}
-        >
-          {gatewayOpen ? t('panel.forceLogin.hideGateway') : t('panel.forceLogin.changeGateway')}
-        </button>
-
-        {gatewayOpen && (
-          <div className="opc-force-login-gateway">
-            <input
-              type="url"
-              value={gatewayInput}
-              placeholder={t('panel.forceLogin.gatewayPlaceholder')}
-              onChange={event => { setGatewayInput(event.target.value) }}
-            />
-            {gatewayNotice && <div className="opc-force-login-meta">{gatewayNotice}</div>}
-            <button type="button" className="opc-force-login-btn" disabled={gatewaySaving} onClick={() => void handleSaveGateway()}>
-              {gatewaySaving ? t('panel.forceLogin.savingGateway') : t('panel.forceLogin.saveGateway')}
+        {authStatus !== 'restoring' && (
+          <>
+            <button
+              type="button"
+              className="opc-force-login-link"
+              onClick={() => {
+                setGatewayOpen(prev => !prev)
+                setGatewayNotice(null)
+                if (gatewayUrl && !gatewayInput) setGatewayInput(gatewayUrl)
+              }}
+            >
+              {gatewayOpen ? t('panel.forceLogin.hideGateway') : t('panel.forceLogin.changeGateway')}
             </button>
-          </div>
+
+            {gatewayOpen && (
+              <div className="opc-force-login-gateway">
+                <input
+                  type="url"
+                  value={gatewayInput}
+                  placeholder={t('panel.forceLogin.gatewayPlaceholder')}
+                  onChange={event => { setGatewayInput(event.target.value) }}
+                />
+                {gatewayNotice && <div className="opc-force-login-meta">{gatewayNotice}</div>}
+                <button type="button" className="opc-force-login-btn" disabled={gatewaySaving} onClick={() => void handleSaveGateway()}>
+                  {gatewaySaving ? t('panel.forceLogin.savingGateway') : t('panel.forceLogin.saveGateway')}
+                </button>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>
