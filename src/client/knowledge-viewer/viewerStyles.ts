@@ -249,6 +249,7 @@ export const viewerStyles = `
   width: 170px;
 }
 .kb-canvas-stage {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -305,6 +306,7 @@ export const viewerStyles = `
 }
 .kb-docx-stage,
 .kb-pptx-stage {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -419,12 +421,6 @@ export const viewerStyles = `
   width: 100%;
   height: 100%;
 }
-.kb-loading-hint {
-  padding: 24px;
-  text-align: center;
-  color: #64748b;
-  font-size: 12px;
-}
 .kb-loading-center {
   flex: 1;
   min-height: 0;
@@ -434,21 +430,6 @@ export const viewerStyles = `
   justify-content: center;
   gap: 12px;
   padding: 24px;
-}
-.kb-spinner {
-  width: 26px;
-  height: 26px;
-  border: 2.5px solid #e2e8f0;
-  border-top-color: #2563eb;
-  border-radius: 50%;
-  animation: kb-spin 0.75s linear infinite;
-}
-@keyframes kb-spin {
-  to { transform: rotate(360deg); }
-}
-.kb-loading-text {
-  font-size: 13px;
-  color: #64748b;
 }
 .kb-error-text {
   font-size: 13px;

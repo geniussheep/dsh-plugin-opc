@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { LoadingState } from '../LoadingState.tsx'
 
 interface ParsedSheet {
   name: string
@@ -58,7 +59,7 @@ export function SpreadsheetViewer({
   }, [current, query])
 
   if (loading) {
-    return <div className="kb-loading-hint">正在解析表格…</div>
+    return <LoadingState message="正在解析表格…" />
   }
 
   return (

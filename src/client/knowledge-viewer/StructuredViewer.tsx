@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { LoadingState } from '../LoadingState.tsx'
 import { extractMhtmlHtml, extractXmindOutline, type ViewerKind, type XmindNode } from './format-router.ts'
 
 function XmindTreeNode({ node, path, collapsed, onToggle }: {
@@ -122,14 +123,14 @@ export function StructuredViewer({
           </div>
         </div>
         <div className="kb-epub-stage">
-          {loading && <div className="kb-loading-hint">正在加载 EPUB…</div>}
+          {loading && <LoadingState variant="overlay" message="正在加载 EPUB…" />}
           <div ref={epubHostRef} className="kb-epub-host" />
         </div>
       </div>
     )
   }
 
-  if (loading) return <div className="kb-loading-hint">正在加载内容…</div>
+  if (loading) return <LoadingState message="正在加载内容…" />
 
   if (kind === 'html' || kind === 'mhtml') {
     return (

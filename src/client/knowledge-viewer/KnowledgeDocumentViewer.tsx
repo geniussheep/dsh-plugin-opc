@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { LoadingState } from '../LoadingState.tsx'
 import { AudioViewer } from './AudioViewer.tsx'
 import { DocxViewer } from './DocxViewer.tsx'
 import { detectViewerKind, extractExt } from './format-router.ts'
@@ -136,10 +137,7 @@ export function KnowledgeDocumentViewer({
 
       <div className="kb-reader-viewport">
         {doc.loading ? (
-          <div className="kb-loading-center">
-            <div className="kb-spinner" aria-hidden="true" />
-            <div className="kb-loading-text">正在加载文档…</div>
-          </div>
+          <LoadingState message="正在加载文档…" />
         ) : doc.loadError ? (
           <div className="kb-loading-center">
             <div className="kb-error-text">{doc.loadError}</div>

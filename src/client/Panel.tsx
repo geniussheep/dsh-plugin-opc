@@ -7,6 +7,7 @@ import type { PrepareAnalysisNavigation } from './app-analysis-navigation.tsx'
 import { OpcSettingsPanel } from './OpcSettingsPanel.tsx'
 import { McpServiceDetail, mcpDetailStyles } from './McpServiceDetail.tsx'
 import { NoticeModal } from './NoticeModal.tsx'
+import { LoadingState, loadingStateStyles } from './LoadingState.tsx'
 import type { KnowledgeReferenceTarget } from '../knowledge-link.ts'
 import { useI18n } from './i18n.tsx'
 import { DEFAULT_PAGE_SIZE, Pagination, paginateItems, paginationStyles } from './Pagination.tsx'
@@ -156,6 +157,13 @@ const css = `
 }
 
 /* Main Content Area */
+.opc-panel-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .opc-panel-main {
   flex: 1;
   overflow-y: auto;
@@ -1307,7 +1315,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
     || Boolean((globalThis as { __WORKOPC_OWNED_LAUNCHER__?: boolean }).__WORKOPC_OWNED_LAUNCHER__)
 
   return <section className="opc-panel">
-    <style>{css + workbenchStyles + paginationStyles + mcpDetailStyles + viewerStyles}</style>
+    <style>{css + workbenchStyles + paginationStyles + mcpDetailStyles + viewerStyles + loadingStateStyles}</style>
     <header className="opc-header-bar">
       <WorkbenchNavigation kind={kind} onSelect={choosePage} />
       <div className="header-actions">
@@ -1427,7 +1435,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
           )}
         </div>
       </div>
-    ) : <main className={kind === 'apps' || (kind === 'knowledge' && activeDoc) ? 'opc-panel-main opc-panel-main-apps' : 'opc-panel-main'}>
+    ) : <div className="opc-panel-body"><main className={kind === 'apps' || (kind === 'knowledge' && activeDoc) ? 'opc-panel-main opc-panel-main-apps' : 'opc-panel-main'}>
       {kind === 'home' && <WorkbenchHome onSelect={choosePage} api={api} visible={visible} onOpenPluginDetail={onOpenPluginDetail} />}
       {/* Apps View */}
       {appsOpened && appContextId && (
@@ -1591,10 +1599,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
 
         {kbSearchMode === 'doc' && (searchingDoc || hasSearchedDoc || hits.length > 0) ? <>
           {searchingDoc && (
-            <div className="kb-loading-center">
-              <div className="kb-spinner" aria-hidden="true" />
-              <div className="kb-loading-text">正在检索知识库文档…</div>
-            </div>
+            <LoadingState message="正在检索知识库文档…" />
           )}
 
           {!searchingDoc && hasSearchedDoc && hits.length === 0 && (
@@ -1996,9 +2001,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
           <p style={{ fontSize: 12 }}>{t("panel.clickRefreshAtTopRight")}</p>
         </div>
       )}
-    </main>}
-
-    {busy && <div style={{ padding: '6px 16px', background: '#eff6ff', fontSize: 12, color: '#1d4ed8', borderTop: '1px solid #dbeafe' }}>{t("panel.syncingLatestState")}</div>}
+    </main>{busy && <LoadingState variant="overlay" message={t("panel.syncingLatestState")} />}</div>}
     <NoticeModal
       open={Boolean(error)}
       variant="error"

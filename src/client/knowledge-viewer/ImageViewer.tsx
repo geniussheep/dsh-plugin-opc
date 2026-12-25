@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { LoadingState } from '../LoadingState.tsx'
 
 export function ImageViewer({
   previewUrl,
@@ -64,7 +65,7 @@ export function ImageViewer({
         </div>
       </div>
       <div className="kb-canvas-stage">
-        {loading && <div className="kb-loading-hint">正在解码图片…</div>}
+        {loading && <LoadingState variant="overlay" message="正在解码图片…" />}
         {!loading && src && (
           <img
             src={src}

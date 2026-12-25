@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { LoadingState } from '../LoadingState.tsx'
 
 export function DocxViewer({
   previewUrl,
@@ -38,7 +39,7 @@ export function DocxViewer({
 
   return (
     <div className="kb-docx-stage">
-      {loading && <div className="kb-loading-hint">正在渲染 Word 文档…</div>}
+      {loading && <LoadingState variant="overlay" message="正在渲染 Word 文档…" />}
       <div ref={hostRef} />
     </div>
   )

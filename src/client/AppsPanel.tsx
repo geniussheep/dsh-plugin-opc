@@ -21,6 +21,7 @@ import { DeletedAppBackupsView } from './DeletedAppBackupsView.tsx'
 import { buildDetailRepairFeedback, detectRuntimeLogFailure, resolveFallbackModelSelection } from './detail-repair.ts'
 import { getIntlLocale, useI18n, translate, type ClientLocale } from './i18n.tsx'
 import { NoticeModal } from './NoticeModal.tsx'
+import { LoadingState } from './LoadingState.tsx'
 import {
   getConfigPublishIssues,
   mergeJobConfigs,
@@ -2096,8 +2097,8 @@ export function AppsPanel({
       })()}
 
       {loadingList && apps.length === 0 ? (
-        <div className="oa-form-card" style={{ textAlign: 'center', padding: '44px 20px', color: '#64748b' }}>
-          {t("apps.loadingApps")}
+        <div className="oa-form-card">
+          <LoadingState message={t("apps.loadingApps")} />
         </div>
       ) : apps.length === 0 ? (
         <div className="oa-form-card" style={{ textAlign: 'center', padding: '48px 24px' }}>
@@ -2649,12 +2650,11 @@ export function AppsPanel({
                 </div>
               )}
               {step3Loading && (
-                <div className="oa-form-card oa-deploy-loading" role="status">
-                  <div className="oa-deploy-loading-icon" aria-hidden="true">
-                    <AppIcon name="refresh" size={22} className="oa-spin" />
-                  </div>
-                  <strong>{t("apps.loadingDeploymentReview")}</strong>
-                  <span className="oa-hint">{t("apps.readingRuntimeConfigsDockerfileAndMount")}</span>
+                <div className="oa-form-card">
+                  <LoadingState
+                    message={t("apps.loadingDeploymentReview")}
+                    detail={t("apps.readingRuntimeConfigsDockerfileAndMount")}
+                  />
                 </div>
               )}
 
@@ -2862,8 +2862,10 @@ export function AppsPanel({
                   </div>
                   {dockerfile ? (
                     <pre className="oa-dockerfile-source oa-mono" tabIndex={0} aria-label={t("apps.dockerfileContent")}><code>{dockerfile}</code></pre>
+                  ) : dockerfile === undefined ? (
+                    <LoadingState message={t("apps.loadingDockerfile")} />
                   ) : (
-                    <p className="oa-hint" role="status">{dockerfile === undefined ? t("apps.loadingDockerfile") : t("apps.unableToReadDockerfile")}</p>
+                    <p className="oa-hint" role="status">{t("apps.unableToReadDockerfile")}</p>
                   )}
                   {(wizardJob.proposal?.contract?.build_inputs?.length ?? 0) > 0 && (
                     <details className="oa-cfg-ref-details">
@@ -3473,7 +3475,7 @@ export function AppsPanel({
             )}
           />
           {detailTab === 'configs' && !readOnly && api.appRuntimeStatus && !runtimeStatus && !currentRuntimeError && (
-            <div className="oa-alert" role="status"><span className="oa-dot oa-pulse" /> {t("apps.loadingRuntimeConfig")}</div>
+            <LoadingState message={t("apps.loadingRuntimeConfig")} />
           )}
           {detailTab === 'configs' && (
             <div className="oa-form-card">
@@ -3740,7 +3742,7 @@ export function AppsPanel({
               </div>
 
               {resourceLoading && !resourceOverview && (
-                <div className="oa-alert" role="status"><span className="oa-dot oa-pulse" /> {t("apps.resourceLoading")}</div>
+                <LoadingState message={t("apps.resourceLoading")} />
               )}
 
               {resourceError && (
@@ -4092,7 +4094,7 @@ export function AppsPanel({
               {detailLogsSubTab === 'runtime' && (detailLogsData.runtimeError || detailLogsData.unavailable) && (
                 <div className="oa-alert oa-alert-warn">{detailLogsData.runtimeError || t("apps.logsUnavailable")}</div>
               )}
-              {logsRefreshing && <div role="status" className="oa-hint">{t("apps.checking_2")}</div>}
+              {logsRefreshing && <LoadingState variant="inline" message={t("apps.checking_2")} />}
               <div className="oa-detail-log-meta">
                 <span>{logSummary}</span>
                 <span>{t("apps.linesLoaded", { count: detailLog ? detailLog.split('\n').length : 0 })}</span>

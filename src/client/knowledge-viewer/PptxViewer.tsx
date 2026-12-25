@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { LoadingState } from '../LoadingState.tsx'
 
 export function PptxViewer({
   previewUrl,
@@ -44,7 +45,7 @@ export function PptxViewer({
 
   return (
     <div className="kb-pptx-stage">
-      {loading && <div className="kb-loading-hint">正在渲染幻灯片…</div>}
+      {loading && <LoadingState variant="overlay" message="正在渲染幻灯片…" />}
       <div ref={hostRef} className="kb-pptx-host" />
     </div>
   )

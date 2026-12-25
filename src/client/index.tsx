@@ -13,6 +13,7 @@ import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { contribution } from '../remote-contract.ts'
 import { Panel } from './Panel.tsx'
+import { LoadingState, loadingStateStyles } from './LoadingState.tsx'
 import { OpcAccountLauncher, type OpcAccountLauncherProps } from './OpcAccountLauncher.tsx'
 import type { OpcApi } from './api.ts'
 import { registerAnalysisNavigation } from './app-analysis-navigation.tsx'
@@ -53,7 +54,10 @@ function LegacyModule({ useTabInfo, legacyPage }: PropsRuntime<'sidebar.right.pa
     tab.actions.openTab(workbenchKind, { replaceTab: true, params: { opcPage: legacyPage } })
     tab.actions.close()
   }, [tab.actions, tab.visible, legacyPage])
-  return <p role="status">{translate(getActiveClientLocale(), "workbench.openingOpcWorkbench")}</p>
+  return <>
+    <style>{loadingStateStyles}</style>
+    <LoadingState message={translate(getActiveClientLocale(), "workbench.openingOpcWorkbench")} />
+  </>
 }
 
 type WireApi = { [K in keyof OpcApi]: NonNullable<OpcApi[K]> extends (...args: infer A) => Promise<infer R> ? (...args: A) => Promise<RemoteResult<R>> : OpcApi[K] }
