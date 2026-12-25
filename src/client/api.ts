@@ -386,6 +386,7 @@ export interface OpcApi {
   state(): Promise<string>
   watchState(signal: AbortSignal): AsyncIterable<string>
   startLogin(): Promise<string>
+  startLoginEmbedded?(): Promise<string>
   cancelLogin(): Promise<void>
   retryRestore?(): Promise<void>
   logout(): Promise<void>

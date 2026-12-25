@@ -475,6 +475,8 @@ export class OpcRemoteService extends TypertRemoteService {
   @Remote
   async startLogin(): Promise<string> { return JSON.stringify(await this.core.auth.startLogin()) }
   @Remote
+  async startLoginEmbedded(): Promise<string> { return JSON.stringify(await this.core.auth.startLogin({ openExternal: false })) }
+  @Remote
   async cancelLogin(): Promise<void> { this.core.auth.cancelLogin() }
   @Remote
   async retryRestore(): Promise<void> { await this.core.auth.retryRestore() }
