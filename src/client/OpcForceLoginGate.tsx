@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { AuthState, OpcApi } from './api.ts'
+import { getEmbeddedAuthWindow, startEnterpriseLogin } from './auth-window.ts'
 import { useI18n } from './i18n.tsx'
 
 export interface OpcForceLoginGateProps {
-  api: Pick<OpcApi, 'state' | 'watchState' | 'startLogin' | 'cancelLogin' | 'retryRestore' | 'opcConfigUpdate' | 'opcConfigTest'>
+  api: Pick<OpcApi, 'state' | 'watchState' | 'startLogin' | 'startLoginEmbedded' | 'cancelLogin' | 'retryRestore' | 'opcConfigUpdate' | 'opcConfigTest'>
   isWorkOpcHost: boolean
 }
 
@@ -240,11 +241,27 @@ export function OpcForceLoginGate({ api, isWorkOpcHost }: OpcForceLoginGateProps
     }
   }, [shouldGate])
 
+  useEffect(() => {
+    const bridge = getEmbeddedAuthWindow()
+    if (!bridge) return
+    return bridge.onClosed(() => {
+      if (auth.loginInProgress && !auth.signedIn) {
+        void api.cancelLogin().catch(() => {})
+      }
+    })
+  }, [api, auth.loginInProgress, auth.signedIn])
+
+  useEffect(() => {
+    if (auth.signedIn) {
+      void getEmbeddedAuthWindow()?.close().catch(() => {})
+    }
+  }, [auth.signedIn])
+
   const handleStartLogin = useCallback(async () => {
     setBusy(true)
     setLocalError(null)
     try {
-      await api.startLogin()
+      await startEnterpriseLogin(api)
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : t('panel.operationFailedPleaseRetry'))
     } finally {
@@ -255,6 +272,7 @@ export function OpcForceLoginGate({ api, isWorkOpcHost }: OpcForceLoginGateProps
   const handleCancelLogin = useCallback(async () => {
     setBusy(true)
     try {
+      await getEmbeddedAuthWindow()?.close().catch(() => {})
       await api.cancelLogin()
     } finally {
       setBusy(false)
@@ -354,7 +372,14 @@ export function OpcForceLoginGate({ api, isWorkOpcHost }: OpcForceLoginGateProps
                     <button
                       type="button"
                       className="opc-force-login-btn opc-force-login-btn-primary"
-                      onClick={() => { window.open(auth.loginAuthorizeUrl, '_blank', 'noopener,noreferrer') }}
+                      onClick={() => {
+                        const bridge = getEmbeddedAuthWindow()
+                        if (bridge) {
+                          void bridge.open(auth.loginAuthorizeUrl!)
+                        } else {
+                          window.open(auth.loginAuthorizeUrl, '_blank', 'noopener,noreferrer')
+                        }
+                      }}
                     >
                       {t('panel.reopenAuthPage')}
                     </button>

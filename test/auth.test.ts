@@ -359,3 +359,25 @@ test('resolveStableDeviceId persists first seed and StoredGrant deviceId takes p
     await rm(home, { recursive: true, force: true })
   }
 })
+
+test('startLogin with openExternal false returns authorizeUrl without invoking openBrowser', async () => {
+  const opened: string[] = []
+  const grants = new MemoryGrants()
+  const auth = new AuthManager(
+    new PlatformHttp('http://127.0.0.1:3002', 1000, async path => {
+      if (String(path).endsWith('/authorize')) {
+        return Response.json({ authorize_url: 'http://127.0.0.1:3002/wecom/login?state=s' })
+      }
+      return Response.json(tokens)
+    }),
+    grants,
+    async url => { opened.push(url) },
+  )
+  try {
+    const result = await auth.startLogin({ openExternal: false })
+    assert.equal(result.authorizeUrl, 'http://127.0.0.1:3002/wecom/login?state=s')
+    assert.deepEqual(opened, [])
+  } finally {
+    await auth.dispose()
+  }
+})

@@ -269,3 +269,100 @@ test('force login gate never re-applies stale inert set by another overlay on st
     await browser.close()
   }
 })
+
+test('force login gate uses embedded auth window bridge and cancels when user closes it', async () => {
+  const result = await build({
+    stdin: {
+      resolveDir: fileURLToPath(new URL('../..', import.meta.url)),
+      loader: 'jsx',
+      contents: `
+        import React from 'react'
+        import { createRoot } from 'react-dom/client'
+        import { OpcForceLoginGate } from './src/client/OpcForceLoginGate.tsx'
+        import { LocaleProvider } from './src/client/i18n.tsx'
+
+        window.__embedded = { opened: [], closed: 0, startEmbedded: 0, startExternal: 0, cancelled: 0 }
+        let onClosedCb = null
+        window.__WORKOPC_AUTH_WINDOW__ = {
+          open: async url => { window.__embedded.opened.push(url) },
+          close: async () => { window.__embedded.closed += 1 },
+          onClosed: cb => { onClosedCb = cb; return () => { onClosedCb = null } },
+        }
+        window.__simulateUserCloseAuthWindow = () => { onClosedCb?.() }
+        let listener = null
+        let current = {
+          requireLogin: true,
+          signedIn: false,
+          authStatus: 'signed_out',
+          loginInProgress: false,
+          context: null,
+        }
+        const api = {
+          state: async () => JSON.stringify(current),
+          async *watchState(signal) {
+            while (!signal.aborted) {
+              const next = await new Promise(resolve => {
+                listener = resolve
+                signal.addEventListener('abort', () => resolve(null), { once: true })
+              })
+              if (next === null || signal.aborted) return
+              yield JSON.stringify(next)
+            }
+          },
+          startLogin: async () => {
+            window.__embedded.startExternal += 1
+            return JSON.stringify({ authorizeUrl: 'https://aiwork.benlai.com/ext' })
+          },
+          startLoginEmbedded: async () => {
+            window.__embedded.startEmbedded += 1
+            current = { ...current, loginInProgress: true, loginAuthorizeUrl: 'https://aiwork.benlai.com/wecom/login' }
+            listener?.(current)
+            return JSON.stringify({ authorizeUrl: 'https://aiwork.benlai.com/wecom/login' })
+          },
+          cancelLogin: async () => {
+            window.__embedded.cancelled += 1
+            current = { ...current, loginInProgress: false, loginAuthorizeUrl: undefined }
+            listener?.(current)
+          },
+        }
+        window.__pushState = next => {
+          current = next
+          listener?.(next)
+        }
+        createRoot(document.querySelector('#overlay-slot')).render(
+          <LocaleProvider>
+            <OpcForceLoginGate api={api} isWorkOpcHost={true} />
+          </LocaleProvider>
+        )
+      `,
+    },
+    bundle: true,
+    write: false,
+  })
+  const browser = await chromium.launch({
+    executablePath,
+    args: ['--disable-breakpad', '--disable-crash-reporter'],
+  })
+  try {
+    const page = await browser.newPage()
+    await page.setContent('<div id="root"><div id="overlay-slot"></div></div>')
+    await page.addScriptTag({ content: result.outputFiles[0].text })
+    await page.locator('.opc-force-login-gate[data-auth-status="signed_out"]').waitFor({ state: 'visible' })
+    await page.getByRole('button', { name: /企业微信|WeCom/ }).click()
+    await page.waitForFunction(() => window.__embedded.opened.length === 1)
+    assert.deepEqual(await page.evaluate(() => ({
+      opened: window.__embedded.opened,
+      startEmbedded: window.__embedded.startEmbedded,
+      startExternal: window.__embedded.startExternal,
+    })), {
+      opened: ['https://aiwork.benlai.com/wecom/login'],
+      startEmbedded: 1,
+      startExternal: 0,
+    })
+    await page.evaluate(() => window.__simulateUserCloseAuthWindow())
+    await page.waitForFunction(() => window.__embedded.cancelled === 1)
+    await page.getByRole('button', { name: /企业微信|WeCom/ }).waitFor({ state: 'visible' })
+  } finally {
+    await browser.close()
+  }
+})

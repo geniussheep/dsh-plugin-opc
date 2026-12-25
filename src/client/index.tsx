@@ -137,6 +137,7 @@ function registerPanels(ctx: Context): void {
     state: () => unwrap(wire.state()),
     watchState: createWatchState(ctx.remote, signal => wire.watchState(signal)),
     startLogin: () => unwrap(wire.startLogin()),
+    startLoginEmbedded: () => unwrap(wire.startLoginEmbedded!()),
     cancelLogin: () => unwrap(wire.cancelLogin()),
     retryRestore: () => unwrap(wire.retryRestore!()),
     logout: () => unwrap(wire.logout()),

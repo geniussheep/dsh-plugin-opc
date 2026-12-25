@@ -587,7 +587,7 @@ export class AuthManager extends EventEmitter {
     if (!login) return
     this.#revision++; this.#login = undefined; clearTimeout(login.timer); login.controller.abort(); login.server.close(); this.changed()
   }
-  async startLogin(): Promise<{ authorizeUrl: string }> {
+  async startLogin(options: { openExternal?: boolean } = {}): Promise<{ authorizeUrl: string }> {
     this.clearRetryTimer()
     this.cancelLogin(); this.#revision++; this.#error = undefined
     const revision = this.#revision
@@ -641,7 +641,8 @@ export class AuthManager extends EventEmitter {
       const url = new URL(text(result.authorize_url), this.http.base)
       if (url.origin !== this.http.base.origin || url.username || url.password) throw new OpcError('INVALID_AUTHORIZATION_URL')
       if (this.#login?.server !== server || revision !== this.#revision) throw new OpcError('LOGIN_CANCELLED')
-      this.#login.url = url.href; this.changed(); await this.openBrowser(url.href)
+      this.#login.url = url.href; this.changed()
+      if (options.openExternal !== false) await this.openBrowser(url.href)
       return { authorizeUrl: url.href }
     } catch (error) { if (this.#login?.server === server) this.cancelLogin(); throw error }
   }

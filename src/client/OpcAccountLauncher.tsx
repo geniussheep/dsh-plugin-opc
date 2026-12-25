@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { AuthState, OpcApi } from './api.ts'
+import { getEmbeddedAuthWindow, startEnterpriseLogin } from './auth-window.ts'
 import { getActiveClientLocale, translate } from './i18n.tsx'
 
 export interface OpcAccountLauncherProps {
@@ -219,7 +220,7 @@ export function OpcAccountLauncher({ api, wide, settingsShortcut, openSettings }
     setCopied(false)
     setBusy(true)
     try {
-      await api.startLogin()
+      await startEnterpriseLogin(api)
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : String(error))
     } finally {
@@ -230,6 +231,7 @@ export function OpcAccountLauncher({ api, wide, settingsShortcut, openSettings }
   const handleCancelLogin = async () => {
     setLocalError(null)
     try {
+      await getEmbeddedAuthWindow()?.close().catch(() => {})
       await api.cancelLogin()
     } catch {
     }
