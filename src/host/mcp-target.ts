@@ -40,11 +40,10 @@ function serviceHasTool(service: Record<string, unknown>, toolName: string): boo
   })
 }
 
-function collectMcpRefs(prompt: string, core: OpcCore, spaces: readonly string[]): Array<{ serviceId: string; tenantId: string }> {
+function collectMcpRefs(prompt: string, spaces: readonly string[]): Array<{ serviceId: string; tenantId: string }> {
   const scopes = new Map<string, { serviceId: string; tenantId: string }>()
   for (const [, raw] of prompt.matchAll(/\[OPC MCP\]\(opc-mcp:([^)]+)\)/gu)) {
     const parsed = parseMcpRef(raw)
-    core.auth.contexts.capture(parsed.contextId)
     if (!spaces.includes(parsed.tenantId)) throw new OpcError('SPACE_FORBIDDEN')
     scopes.set(`${parsed.tenantId}\0${parsed.serviceId}`, { serviceId: parsed.serviceId, tenantId: parsed.tenantId })
   }
@@ -75,7 +74,7 @@ export async function resolveMcpTarget(core: OpcCore, input: { service_id?: stri
   signal.throwIfAborted()
   const captured = core.auth.contexts.capture()
   const currentId = contextId(captured.context)
-  const turnRefs = collectMcpRefs(prompt, core, captured.context.spaces)
+  const turnRefs = collectMcpRefs(prompt, captured.context.spaces)
   const alias = (id: string) => /^opc-[a-f0-9]{16}$/u.test(id)
   let serviceId = input.service_id?.trim()
   let tenantId = input.tenant_id?.trim()
@@ -106,7 +105,6 @@ export async function resolveMcpTarget(core: OpcCore, input: { service_id?: stri
     }
   } else if (serviceId && serviceId.startsWith('opc-mcp:')) {
     const parsed = parseMcpRef(serviceId.slice('opc-mcp:'.length))
-    core.auth.contexts.capture(parsed.contextId)
     if (!captured.context.spaces.includes(parsed.tenantId)) throw new OpcError('SPACE_FORBIDDEN')
     if (tenantId && tenantId !== parsed.tenantId) throw new OpcError('MCP_SCOPE_MISMATCH', '请使用本轮 @ 选择的 MCP 服务和所属空间。')
     serviceId = parsed.serviceId
@@ -114,7 +112,7 @@ export async function resolveMcpTarget(core: OpcCore, input: { service_id?: stri
   } else if (!serviceId && options?.sessionPrompts?.length) {
     const sessionScopes = new Map<string, { serviceId: string; tenantId: string }>()
     for (const item of options.sessionPrompts) {
-      for (const ref of collectMcpRefs(item, core, captured.context.spaces)) {
+      for (const ref of collectMcpRefs(item, captured.context.spaces)) {
         const key = `${ref.tenantId}\0${ref.serviceId}`
         if (!sessionScopes.has(key)) sessionScopes.set(key, ref)
       }

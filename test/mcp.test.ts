@@ -199,8 +199,11 @@ test('chat MCP resolves the selected service and its mount alias before forwardi
     assert.equal(approvals, 1)
     assert.deepEqual(decisions.map(item => item.decision), ['deny'])
     auth.switchTenant('b')
-    await assert.rejects(invoke.execute(args, exec), { code: 'CONTEXT_CHANGED' })
-    assert.equal(calls.length, 3)
+    assert.deepEqual(JSON.parse(String(await invoke.execute(args, exec))), { tables: [] })
+    assert.equal(calls.length, 4)
+    prompt = `@「Hologres」[OPC MCP](opc-mcp:${context}/denied/${id}) 查询表`
+    await assert.rejects(invoke.execute(args, exec), { code: 'SPACE_FORBIDDEN' })
+    assert.equal(calls.length, 4)
   } finally { await auth.dispose() }
 })
 
