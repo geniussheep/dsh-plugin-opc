@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-function releaseFixture(t: TestContext) {
+function releaseFixture(t: TestContext, betaVersion = '0.1.85-beta') {
   const root = mkdtempSync(join(tmpdir(), 'opc-npm-release-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')
@@ -87,7 +87,7 @@ function releaseFixture(t: TestContext) {
   git('add', '.')
   git('commit', '-m', 'Stable release')
   const stable = git('rev-parse', 'HEAD')
-  manifest('0.1.85-beta')
+  manifest(betaVersion)
   git('commit', '-am', 'Beta ready for release')
   git('push', 'origin', 'release')
 
@@ -178,4 +178,20 @@ test('mirror sync failure warns without failing the release', t => {
   assert.equal(f.published(), '0.1.85')
   assert.equal(f.mirrorSynced(), 'PUT https://registry-direct.npmmirror.com/dsh-plugin-opc/sync')
   assert.match(result.stderr, /registry-direct\.npmmirror\.com\/dsh-plugin-opc\/sync/u)
+})
+
+test('numbered beta version publishes to its derived stable version', t => {
+  const f = releaseFixture(t, '0.1.85-beta-2')
+  const result = f.release()
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(f.published(), '0.1.85')
+  assert.equal(f.git('tag', '--list'), 'v0.1.85')
+})
+
+test('explicit newer stable version works from numbered beta version', t => {
+  const f = releaseFixture(t, '0.2.0-beta-1')
+  const result = f.release(['--version', '0.2.0'])
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(f.published(), '0.2.0')
+  assert.equal(f.git('tag', '--list'), 'v0.2.0')
 })

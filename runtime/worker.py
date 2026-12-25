@@ -1473,7 +1473,9 @@ def main(body):
                 excerpt += "\nOriginal configuration references:\n" + json.dumps(fields, ensure_ascii=False)
         return {"path": path, "view": "proposed" if proposed else "original", "text": excerpt, "total_lines": len(lines)}
     if action == "read_failed":
-        revision = body.get("revision", "")
+        revision = body.get("revision")
+        if not revision:
+            raise ValueError("当前没有可读取的失败部署版本记录或本地部署日志")
         d.require(isinstance(revision, str) and revision.isalnum(), "Invalid revision")
         name = body["path"]
         if name == "@deployment/logs":

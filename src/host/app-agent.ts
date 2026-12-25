@@ -408,12 +408,23 @@ export function attachAppAgent(
         const configReview = await delivery.getConfigReviewContext(job.id, live.context)
         turnSignal.throwIfAborted()
         if (configReview && !live.round) {
-          live.followupPrompt = [
-            '你正在原部署会话中协助用户核对当前应用的第 3 步部署配置。用普通用户听得懂的话直接回答配置项用途、填写方式以及应该在右侧表单中修改哪一项。',
-            '你只能提供解答和修改建议，无法直接修改右侧表单；请引导用户在右侧配置表单中手动修改并最终确认发布。',
-            '如果用户要求修改源码、Dockerfile、监听端口、已绑定平台资源、数据库连接、持久化挂载或新增配置项，请解释影响并引导用户点击右侧的「返回核对方案」，返回第 2 步继续调整。',
-            `当前待发布配置概览：${JSON.stringify(configReview)}`,
-          ].join('\n')
+          const phase = configReview.deployment_progress?.phase
+          const hasSubmissionIssue = phase === 'submission_rejected' || phase === 'blocked_previous' || Boolean(configReview.deployment_error)
+          live.followupPrompt = hasSubmissionIssue
+            ? [
+                '你正在原部署会话中向用户解释当前应用第 4 步发布被平台拦截或阻塞的原因。',
+                '本次发布在提交阶段即被平台拒绝或阻塞，尚未进入镜像构建、容器启动或运行验收阶段，因此不存在构建日志、容器运行日志或可验收阶段。',
+                '直接根据下方记录中的 deployment_error 与 deployment_progress 向用户说明真实原因和下一步处理建议；严禁猜测容器启动、健康检查、端口或 worker 争抢等运行时问题，也不要要求用户重新粘贴右侧报错。',
+                '如果报错表明平台侧数据资源目标变更或需要运维对账（例如数据资源绑定摘要不一致），请明确告知用户修改第 3 步表单无法解决，需联系运维或平台管理员核对资源配置与线上版本记录后再重新发布。',
+                '如果报错属于配置值或交付包可调整的问题，请引导用户点击右侧「返回第三步」修改配置，或点击「返回核对方案」回到第 2 步调整。',
+                `当前发布状态与配置概览：${JSON.stringify(configReview)}`,
+              ].join('\n')
+            : [
+                '你正在原部署会话中协助用户核对当前应用的第 3 步部署配置。用普通用户听得懂的话直接回答配置项用途、填写方式以及应该在右侧表单中修改哪一项。',
+                '你只能提供解答和修改建议，无法直接修改右侧表单；请引导用户在右侧配置表单中手动修改并最终确认发布。',
+                '如果用户要求修改源码、Dockerfile、监听端口、已绑定平台资源、数据库连接、持久化挂载或新增配置项，请解释影响并引导用户点击右侧的「返回核对方案」，返回第 2 步继续调整。',
+                `当前待发布配置概览：${JSON.stringify(configReview)}`,
+              ].join('\n')
           return decision
         }
       }
@@ -708,6 +719,21 @@ export function attachAppAgent(
           const result = await delivery.platform('/dockerfile-templates', appCtxId, { query: { language: args.language ?? '', version: args.version ?? '' } })
           abort.throwIfAborted()
           return JSON.stringify(result.matched_template ?? null)
+        }
+        if (args.action === 'read_failed') {
+          const revision = job.failedRevision || job.revision
+          if (!revision) {
+            const detail = job.error || job.failureContext
+            throw new Error(detail
+              ? `当前没有已落盘的失败部署制品或日志（最近错误：${detail}）。`
+              : '当前还没有已落盘的失败部署制品或日志，因此无法读取 @deployment/logs 或历史交付文件。')
+          }
+          if (args.path === '@deployment/logs' && !job.deploymentLogRevision &&
+              (job.deploymentProgress?.phase === 'submission_rejected' || job.deploymentProgress?.phase === 'blocked_previous')) {
+            throw new Error(job.error
+              ? `本次发布在提交阶段即被平台拦截，尚未进入镜像构建或容器启动，因此没有部署日志。平台报错：${job.error}`
+              : '本次发布在提交阶段即被平台拦截，尚未进入镜像构建或容器启动，因此没有部署日志。')
+          }
         }
         return JSON.stringify(await worker({ ...args, ...(args.action === 'reference' ? { name: referenceName } : {}),
           root, values_visible: true, revision: job.failedRevision || job.revision }, abort))

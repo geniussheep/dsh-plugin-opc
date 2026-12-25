@@ -117,6 +117,16 @@ export function analysisQuestions(proposal?: AppDocument): string[] {
   return [...new Set<string>([...pendingAccount, ...(proposal?.unresolved ?? []), ...(proposal?.contract?.unresolved ?? [])])]
 }
 
+export function formatPublishRejectionError(status: number, message: string): string {
+  if (status === 409 && message === 'deployment artifacts do not match the archived delivery revision') {
+    return '发布制品与平台归档不一致。请返回核对方案重新生成交付包，再确认发布。'
+  }
+  if (message === 'a data resource target changed after confirmation; reconcile the resource before deployment') {
+    return '平台检测到已绑定的数据资源（如数据库）连接目标与线上已确认版本不一致，已拦截本次发布。修改配置表单无法解决此问题，请联系运维或平台管理员核对资源配置与线上版本记录后再发布。（原始错误：a data resource target changed after confirmation; reconcile the resource before deployment）'
+  }
+  return message
+}
+
 type AdminReply = { profile: string; mode: 'create' | 'existing'; username: string; password: string }
 
 export function readAdminReply(plan: AppDocument, text: string): AdminReply | undefined {
@@ -749,6 +759,8 @@ export class AppDelivery {
       port: job.port,
       configs,
       storage_mounts,
+      ...(job.deploymentProgress ? { deployment_progress: job.deploymentProgress } : {}),
+      ...(job.error ? { deployment_error: job.error } : {}),
     }
   }
   async canResumeFromChat(id: string, expected: string): Promise<boolean> {
@@ -2395,9 +2407,7 @@ export class AppDelivery {
               ? { phase: 'blocked_previous', blocking_request_id: error.blockingRequestId }
               : { phase: 'submission_rejected' }
           }
-          job.error = error.status === 409 && error.message === 'deployment artifacts do not match the archived delivery revision'
-            ? '发布制品与平台归档不一致。请返回核对方案重新生成交付包，再确认发布。'
-            : error.message
+          job.error = formatPublishRejectionError(error.status, error.message)
         } else {
           let reconciled = false
           try {

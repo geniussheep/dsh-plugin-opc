@@ -354,6 +354,20 @@ const attemptLabels: Record<DeploymentAttemptProgress['phase'], string> = {
   recovery_required: '需要平台处理后恢复',
 }
 
+function bannerStatusTone(job: AppDeliveryJob, locale: ClientLocale): { text: string; pillClass: string; spinning?: boolean } {
+  if (job.status === 'ready' && job.deploymentProgress?.phase === 'submission_rejected') {
+    return { text: attemptLabels.submission_rejected, pillClass: 'oa-pill-danger' }
+  }
+  if (job.status === 'ready' && job.deploymentProgress?.phase === 'blocked_previous') {
+    return { text: attemptLabels.blocked_previous, pillClass: 'oa-pill-warn', spinning: true }
+  }
+  return jobStatusTone(job.status, locale)
+}
+
+function draftDismissToken(job: AppDeliveryJob): string {
+  return `${job.id}:${job.status}:${job.deploymentProgress?.phase ?? ''}`
+}
+
 function displayedAttempt(job: AppDeliveryJob) {
   const attempt = job.deploymentProgress
   if ((job.assessmentPending || (job.status === 'verifying' && job.deploymentCheck !== 'domain')) &&
@@ -1990,16 +2004,23 @@ export function AppsPanel({
     ? wizardJob
     : jobs.find(job => job.id === linkedJob.id) ?? linkedJob)
 
+  const showLinkedBanner = Boolean(linkedListJob && showTaskBanner(linkedListJob, knownApps) && showRecentTask(linkedListJob, bannerNow))
+
   const resumableJob = useMemo(() => {
-    const candidate = jobs.find(job => job.id !== linkedJob?.id && showTaskBanner(job, knownApps) && showRecentTask(job, bannerNow))
+    const linkedSlug = showLinkedBanner ? linkedListJob?.slug : undefined
+    const candidate = jobs.find(job =>
+      job.id !== linkedJob?.id &&
+      (!linkedSlug || job.slug !== linkedSlug) &&
+      showTaskBanner(job, knownApps) &&
+      showRecentTask(job, bannerNow),
+    )
     if (!candidate) return null
-    const token = `${candidate.id}:${candidate.status}`
-    if (dismissedDraftToken === token) return null
+    if (dismissedDraftToken === draftDismissToken(candidate)) return null
     return candidate
-  }, [knownApps, dismissedDraftToken, jobs, linkedJob?.id, bannerNow])
+  }, [knownApps, dismissedDraftToken, jobs, linkedJob?.id, linkedListJob?.slug, showLinkedBanner, bannerNow])
 
   const dismissDraftBanner = (job: AppDeliveryJob) => {
-    const token = `${job.id}:${job.status}`
+    const token = draftDismissToken(job)
     setDismissedDraftToken(token)
     try {
       sessionStorage.setItem(DRAFT_DISMISS_STORAGE_PREFIX + contextId, token)
@@ -2055,17 +2076,33 @@ export function AppsPanel({
         onClose={() => setBannerNotice(null)}
       />
 
-      {linkedListJob && showTaskBanner(linkedListJob, knownApps) && showRecentTask(linkedListJob, bannerNow) && (
-        <div className="oa-draft-banner">
-          <div><strong>{linkedListJob.name}</strong></div>
-          <button type="button" className="oa-btn oa-btn-sm oa-btn-primary" onClick={() => void openLinkedJob(linkedListJob)}>
-            回到当前任务
-          </button>
-        </div>
-      )}
+      {showLinkedBanner && linkedListJob && (() => {
+        const tone = bannerStatusTone(linkedListJob, locale)
+        const linkedHint = linkedListJob.status === 'awaiting_page_verification'
+          ? '容器与接口检查已就绪，请打开应用页面确认。'
+          : linkedListJob.error || linkedListJob.analysis_failure
+        return (
+          <div className="oa-draft-banner">
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <strong>{linkedListJob.name}</strong>
+                <span className="oa-code">{linkedListJob.slug}</span>
+                <span className={`oa-pill ${tone.pillClass}`}>
+                  {tone.spinning && <span className="oa-dot oa-pulse" />}
+                  {tone.text}
+                </span>
+              </div>
+              {linkedHint && <p className="oa-hint" style={{ marginTop: 4 }}>{linkedHint}</p>}
+            </div>
+            <button type="button" className="oa-btn oa-btn-sm oa-btn-primary" onClick={() => void openLinkedJob(linkedListJob)}>
+              回到当前任务
+            </button>
+          </div>
+        )
+      })()}
 
       {resumableJob && resumableJob.id !== linkedJob?.id && (() => {
-        const tone = jobStatusTone(resumableJob.status, locale)
+        const tone = bannerStatusTone(resumableJob, locale)
         return (
           <div className="oa-draft-banner">
             <div style={{ minWidth: 0, flex: 1 }}>

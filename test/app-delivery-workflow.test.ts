@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { AppDelivery, type AppDocument, type DeliveryJob } from '../src/host/app-delivery.ts'
+import { AppDelivery, formatPublishRejectionError, worker, type AppDocument, type DeliveryJob } from '../src/host/app-delivery.ts'
 import { ContextStore, identityHash } from '../src/host/context.ts'
 import type { OpcCore } from '../src/host/core.ts'
 
@@ -354,5 +354,33 @@ test('idle drafts stop blocking the session after one hour and are removed after
     assert.equal(await readFile(join(source, 'index.html'), 'utf8'), '<h1>Keep the source</h1>')
   } finally {
     await rm(home, { recursive: true, force: true })
+  }
+})
+
+test('formatPublishRejectionError translates known platform rejection messages while preserving original details', () => {
+  const translated = formatPublishRejectionError(400, 'a data resource target changed after confirmation; reconcile the resource before deployment')
+  assert.match(translated, /数据资源/)
+  assert.match(translated, /修改配置表单无法解决/)
+  assert.ok(translated.includes('a data resource target changed after confirmation; reconcile the resource before deployment'))
+  assert.equal(
+    formatPublishRejectionError(409, 'deployment artifacts do not match the archived delivery revision'),
+    '发布制品与平台归档不一致。请返回核对方案重新生成交付包，再确认发布。',
+  )
+  assert.equal(formatPublishRejectionError(400, 'custom error'), 'custom error')
+})
+
+test('worker read_failed rejects missing revision with clear Chinese error and keeps path traversal guard', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'opc-worker-read-failed-'))
+  try {
+    await assert.rejects(
+      () => worker({ action: 'read_failed', path: '@deployment/logs', root, revision: '' }),
+      /当前没有可读取的失败部署版本记录或本地部署日志/,
+    )
+    await assert.rejects(
+      () => worker({ action: 'read_failed', path: '@deployment/logs', root, revision: '../etc' }),
+      /Invalid revision/,
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })

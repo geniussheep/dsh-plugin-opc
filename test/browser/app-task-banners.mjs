@@ -209,3 +209,97 @@ test('application task reminders follow the deployed upgrade targets', async t =
     }
   })
 })
+
+test('same-slug task banners deduplicate and show submission_rejected status accurately', async t => {
+  const bundle = await build({
+    stdin: { resolveDir: fileURLToPath(new URL('../..', import.meta.url)), loader: 'jsx', contents: `
+      import React from 'react'
+      import { createRoot } from 'react-dom/client'
+      import { AppsPanel } from './src/client/AppsPanel.tsx'
+
+      const api = {
+        appJobByAnalysisSession: async () => JSON.stringify(window.jobs.find(job => job.id === window.linkedId) ?? null),
+        appJob: async id => JSON.stringify(window.jobs.find(job => job.id === id) ?? null),
+        appCatalog: async () => JSON.stringify(window.catalog),
+        appList: async () => JSON.stringify(window.jobs),
+        appResources: async () => '{"resources":[]}',
+        appModels: async () => '[]',
+      }
+      createRoot(document.getElementById('app')).render(<AppsPanel api={api} sessionId="aadc3eaa-feeb-4e52-993d-8c172a95d019" contextId="context" />)
+    ` },
+    bundle: true, write: false, define: { 'process.env.NODE_ENV': '"production"' },
+  })
+  const browser = await chromium.launch({ channel: 'chrome', args: ['--disable-breakpad'] })
+  t.after(() => browser.close())
+
+  const catalog = {
+    apps: [
+      { slug: 'giftfolio-dash', name: 'giftfolio-dash', status: 'running', current_version: 2, can_manage: true, app_url: 'https://giftfolio-dash.example.test' },
+      { slug: 'other-app', name: '其他应用', status: 'running', current_version: 1, can_manage: true, app_url: 'https://other-app.example.test' },
+    ],
+  }
+  const linkedGift = {
+    id: 'linked-gift', slug: 'giftfolio-dash', name: 'giftfolio-dash', upgrade: true, status: 'ready',
+    deploymentProgress: { phase: 'submission_rejected' }, error: '数据资源目标已变更',
+    url: 'https://giftfolio-dash.example.test', events: [],
+  }
+  const staleGift = {
+    id: 'stale-gift', slug: 'giftfolio-dash', name: 'giftfolio-dash', upgrade: true, status: 'ready',
+    deploymentProgress: { phase: 'submission_rejected' }, error: '数据资源目标已变更',
+    url: 'https://giftfolio-dash.example.test', events: [],
+  }
+  const otherJob = {
+    id: 'other-job', slug: 'other-app', name: '其他应用', upgrade: true, status: 'review',
+    url: 'https://other-app.example.test', events: [],
+  }
+
+  const openPanel = async (jobs, linkedId) => {
+    const page = await browser.newPage({ viewport: { width: 920, height: 900 } })
+    await page.setContent('<main id="app"></main>')
+    await page.evaluate(({ catalog, jobs, linkedId }) => {
+      window.catalog = catalog
+      window.jobs = jobs
+      window.linkedId = linkedId
+    }, { catalog, jobs, linkedId })
+    await page.addScriptTag({ content: bundle.outputFiles[0].text })
+    return page
+  }
+
+  await t.test('hides duplicate unfinished banner for the same slug and shows submission_rejected status', async () => {
+    const page = await openPanel([linkedGift, staleGift], 'linked-gift')
+    try {
+      const backButton = page.getByRole('button', { name: '回到当前任务' })
+      await backButton.waitFor()
+      const linkedBanner = page.locator('.oa-draft-banner').filter({ has: backButton })
+      await linkedBanner.locator('.oa-pill.oa-pill-danger', { hasText: '部署未提交' }).waitFor()
+      await linkedBanner.getByText('数据资源目标已变更', { exact: true }).waitFor()
+      assert.equal(await page.getByText('未完成的应用交付任务：', { exact: false }).count(), 0)
+      assert.equal(await page.getByText('待配置与发布', { exact: true }).count(), 0)
+    } finally {
+      await page.close()
+    }
+  })
+
+  await t.test('still surfaces unfinished task banner for a different slug', async () => {
+    const page = await openPanel([linkedGift, staleGift, otherJob], 'linked-gift')
+    try {
+      await page.getByRole('button', { name: '回到当前任务' }).waitFor()
+      await page.getByText('未完成的应用交付任务：其他应用').waitFor()
+      assert.equal(await page.getByText('未完成的应用交付任务：giftfolio-dash').count(), 0)
+    } finally {
+      await page.close()
+    }
+  })
+
+  await t.test('shows submission_rejected pill on resumable banner when no linked banner is displayed', async () => {
+    const page = await openPanel([staleGift], 'none')
+    try {
+      const resumableBanner = page.locator('.oa-draft-banner').filter({ hasText: '未完成的应用交付任务：giftfolio-dash' })
+      await resumableBanner.waitFor()
+      await resumableBanner.locator('.oa-pill.oa-pill-danger', { hasText: '部署未提交' }).waitFor()
+      assert.equal(await resumableBanner.getByText('待配置与发布', { exact: true }).count(), 0)
+    } finally {
+      await page.close()
+    }
+  })
+})

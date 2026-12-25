@@ -34,20 +34,26 @@ const npm = (config, args, capture = false) => run(process.execPath, [
 const readJson = file => JSON.parse(readFileSync(join(root, file), 'utf8'))
 const checksum = bytes => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
 
-function nextBeta(latest) {
+const betaSuffix = /-beta(?:-[1-9]\d*)?$/u
+const stripBeta = version => version.replace(betaSuffix, '')
+const isBetaVersion = version => betaSuffix.test(version) && stableVersion.test(stripBeta(version))
+
+function nextStable(latest) {
   const match = stableVersion.exec(latest)
   if (!match) throw new Error(`无法确认 npm 的最新正式版 ${latest}。`)
   const [, major, minor, patch] = match
-  return `${major}.${minor}.${Number(patch) + 1}-beta`
+  return `${major}.${minor}.${Number(patch) + 1}`
 }
 
 function requirePendingVersion(branch, candidate, version, latest, customVersion) {
   if (!customVersion) {
-    const expected = nextBeta(latest)
-    if (candidate !== expected) throw new Error(`${branch} 需要待发布的 ${expected}，当前为 ${candidate}。`)
+    const expectedStable = nextStable(latest)
+    if (!isBetaVersion(candidate) || stripBeta(candidate) !== expectedStable) {
+      throw new Error(`${branch} 需要待发布的 ${expectedStable}-beta-1（或同版本 beta），当前为 ${candidate}。`)
+    }
     return
   }
-  if (!candidate.endsWith('-beta') || !stableVersion.test(candidate.slice(0, -5))) {
+  if (!isBetaVersion(candidate)) {
     throw new Error(`${branch} 需要已测试的待发布 beta 版本，当前为 ${candidate}。`)
   }
   if (!stableVersion.test(latest)) throw new Error(`无法确认 npm 的最新正式版 ${latest}。`)
@@ -352,7 +358,7 @@ async function main() {
   checkArchiveDirectory(config)
   const manifest = readJson('package.json')
   const head = git('rev-parse', 'HEAD')
-  const version = (continuing ? undefined : config.version) ?? manifest.version.replace(/-beta$/u, '')
+  const version = (continuing ? undefined : config.version) ?? stripBeta(manifest.version)
   if (!stableVersion.test(version)) throw new Error(`不支持的发布版本 ${version}。请指定正式版本号，例如 0.2.0。`)
   if (continuing && config.version !== undefined && config.version !== version) {
     throw new Error(`--version 指定 ${config.version}，当前源码对应正式版本 ${version}。`)
@@ -365,7 +371,7 @@ async function main() {
     base = git('rev-parse', 'HEAD^')
   }
   const candidate = continuing ? JSON.parse(git('show', `${base}:package.json`)).version : manifest.version
-  const customVersion = config.version !== undefined || (continuing && candidate !== `${version}-beta`)
+  const customVersion = config.version !== undefined || (continuing && !(isBetaVersion(candidate) && stripBeta(candidate) === version))
   requireReleaseBase(config, base, head)
   if (!continuing) {
     const metadata = await registryMetadata(config)
