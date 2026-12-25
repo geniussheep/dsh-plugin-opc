@@ -387,6 +387,7 @@ export interface OpcApi {
   watchState(signal: AbortSignal): AsyncIterable<string>
   startLogin(): Promise<string>
   cancelLogin(): Promise<void>
+  retryRestore?(): Promise<void>
   logout(): Promise<void>
   syncSession(): Promise<void>
   switchTenant(tenant: string): Promise<void>
@@ -416,7 +417,14 @@ export interface AuthState {
   mountAvailable?: boolean
   mountedServices?: string[]
   approvals?: { id: string; contextId: string; serviceId: string; toolName: string; arguments: Record<string, unknown> }[]
-  signedIn: boolean; loginInProgress: boolean; loginAuthorizeUrl?: string; loginError?: { code: string; message: string }
+  signedIn: boolean
+  authStatus?: 'restoring' | 'signed_in' | 'signed_out' | 'restore_failed'
+  requireLogin?: boolean
+  loginInProgress: boolean
+  loginAuthorizeUrl?: string
+  loginError?: { code: string; message: string }
+  restoreError?: { code: string; message: string }
+  lastSignOutReason?: { code: string; message: string; at: string }
   hostClientName?: 'WorkOPC' | 'DeepSeek Harness'
   opcConfig?: { platformBaseUrl: string; appDomainRoot: string; rawAppDomainRoot?: string; defaultPort: number; workbenchName?: string }
   context: null | { subject: string; tenant: string; spaces: string[]; contextId: string; applicationContextId?: string; displayName?: string; email?: string; spacesDetail?: { id: string; name: string }[] }

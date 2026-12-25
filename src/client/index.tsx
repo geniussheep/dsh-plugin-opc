@@ -15,6 +15,7 @@ import { contribution } from '../remote-contract.ts'
 import { Panel } from './Panel.tsx'
 import { LoadingState, loadingStateStyles } from './LoadingState.tsx'
 import { OpcAccountLauncher, type OpcAccountLauncherProps } from './OpcAccountLauncher.tsx'
+import { OpcForceLoginGate } from './OpcForceLoginGate.tsx'
 import type { OpcApi } from './api.ts'
 import { registerAnalysisNavigation } from './app-analysis-navigation.tsx'
 import { OPC_MAIN_PANEL_SESSION_ID } from '../delivery-conversation.ts'
@@ -137,6 +138,7 @@ function registerPanels(ctx: Context): void {
     watchState: createWatchState(ctx.remote, signal => wire.watchState(signal)),
     startLogin: () => unwrap(wire.startLogin()),
     cancelLogin: () => unwrap(wire.cancelLogin()),
+    retryRestore: () => unwrap(wire.retryRestore!()),
     logout: () => unwrap(wire.logout()),
     syncSession: () => unwrap(wire.syncSession()),
     switchTenant: tenant => unwrap(wire.switchTenant(tenant)),
@@ -174,6 +176,14 @@ function registerPanels(ctx: Context): void {
     return true
   }
   const isWorkOpcHost = Boolean((globalThis as { __WORKOPC_OWNED_LAUNCHER__?: boolean }).__WORKOPC_OWNED_LAUNCHER__)
+  ctx.effect(() => ctx.slots.inject('shell.overlay' as never, () => ctx.slots.register({
+    name: 'shell.overlay' as never,
+    id: 'opc-force-login-gate',
+  }, (() => (
+    <LocaleProvider>
+      <OpcForceLoginGate api={api} isWorkOpcHost={isWorkOpcHost} />
+    </LocaleProvider>
+  )) as never)))
   if (isWorkOpcHost) {
     ctx.effect(() => ctx.slots.inject('settings.launcher' as never, () => ctx.slots.register({
       name: 'settings.launcher' as never,

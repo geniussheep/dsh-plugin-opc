@@ -85,3 +85,51 @@ test('pinned conversation reads a shared KB in the recipient space and rejects a
     await assert.rejects(core.read('s', 't', 'doc'), { code: 'SCOPE_MISMATCH' })
   } finally { await fixture.close() }
 })
+
+test('ResourceAuthorization session refreshes on 401 before clearing grant and invalidates if retry still fails', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'opc-authz-401-'))
+  let grant: StoredGrant | undefined = { refreshToken: 'r0', platformBaseUrl: 'https://platform.example/', lastContext: { issuer: 'https://platform.example', subject: 'alice', tenant: 'A', spaces: ['A'], generation: 1 } }
+  let sessionMode: 'once-401' | 'always-401' = 'once-401'
+  let sessionCalls = 0
+  let refreshCalls = 0
+  const auth = new AuthManager(new PlatformHttp('https://platform.example', 1000, async url => {
+    const path = new URL(String(url)).pathname
+    if (path.endsWith('/refresh')) {
+      refreshCalls++
+      return Response.json({ access_token: `a${refreshCalls}`, refresh_token: `r${refreshCalls}`, expires_in: 900, subject: 'alice', spaces: ['A'], tenant: 'A' })
+    }
+    if (path.endsWith('/session')) {
+      sessionCalls++
+      if (sessionMode === 'always-401' || sessionCalls === 1) {
+        return Response.json({ error: { code: 'TOKEN_EXPIRED' } }, { status: 401 })
+      }
+      return Response.json({ subject: 'alice', spaces: ['A'] })
+    }
+    throw new Error(`Unexpected path ${path}`)
+  }), {
+    read: async () => grant,
+    write: async value => { grant = structuredClone(value) },
+    delete: async () => { grant = undefined },
+  }, async () => {})
+  try {
+    await auth.restore()
+    const core = new OpcCore(auth, home)
+    await core.authz.session()
+    assert.equal(sessionCalls, 2)
+    assert.equal(refreshCalls, 2)
+    assert.equal(auth.state.signedIn, true)
+    assert.equal(grant?.refreshToken, 'r2')
+
+    sessionMode = 'always-401'
+    const now = Date.now
+    try {
+      Date.now = () => now() + 61_000
+      await assert.rejects(core.authz.session(), { code: 'TOKEN_EXPIRED' })
+    } finally { Date.now = now }
+    assert.equal(auth.state.signedIn, false)
+    assert.equal(grant, undefined)
+  } finally {
+    await auth.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})

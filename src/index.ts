@@ -22,8 +22,14 @@ import { DEFAULT_WORKBENCH_NAME } from './workbench-config.ts'
 
 export const name = 'dsh-plugin-opc'
 export const inject = ['credentials', 'authorization', 'skills', 'tools', 'agents', 'approval', 'typert', 'llm']
-export interface Config { platformBaseUrl: string; clientId: string; dataHome: string; appDomainRoot?: string; appDefaultPort?: number; workbenchName?: string }
-export const Config = z.object({ platformBaseUrl: z.string().default('https://aiwork.benlai.com'), clientId: z.string().default('work-desktop'), dataHome: z.string().default(''), appDomainRoot: z.string().default(''), appDefaultPort: z.number().default(8080), workbenchName: z.string().default(DEFAULT_WORKBENCH_NAME) })
+export interface Config { platformBaseUrl: string; clientId: string; dataHome: string; appDomainRoot?: string; appDefaultPort?: number; workbenchName?: string; requireLogin?: boolean }
+export const Config = z.object({ platformBaseUrl: z.string().default('https://aiwork.benlai.com'), clientId: z.string().default('work-desktop'), dataHome: z.string().default(''), appDomainRoot: z.string().default(''), appDefaultPort: z.number().default(8080), workbenchName: z.string().default(DEFAULT_WORKBENCH_NAME), requireLogin: z.boolean().default(false) })
+function readStoredGrant(record: { kind?: string; payload?: unknown } | undefined): StoredGrant | undefined {
+  if (record?.kind !== 'grant') return undefined
+  const payload = record.payload as Partial<StoredGrant> | null
+  if (!payload || typeof payload.refreshToken !== 'string' || typeof payload.platformBaseUrl !== 'string' || !payload.lastContext) return undefined
+  return payload as StoredGrant
+}
 export function apply(ctx: Context, config: Config): void {
   const key = credentialKey(name, 'enterprise')
   const home = config.dataHome || resolveDshHome()
@@ -36,15 +42,28 @@ export function apply(ctx: Context, config: Config): void {
   const initialConfig = configStore.loadSync()
   const auth = new AuthManager(new PlatformHttp(initialConfig.platform_base), {
     async read() {
-      const record = await ctx.credentials.readRecord(key)
-      if (record?.kind !== 'grant') return undefined
-      const payload = record.payload as Partial<StoredGrant> | null
-      if (!payload || typeof payload.refreshToken !== 'string' || typeof payload.platformBaseUrl !== 'string' || !payload.lastContext) return undefined
-      return payload as StoredGrant
+      return readStoredGrant(await ctx.credentials.readRecord(key))
     },
     async write(payload) { await ctx.credentials.modifyRecord(key, async () => ({ kind: 'grant', payload })) },
     async delete() { await ctx.credentials.deleteRecord(key) },
-  }, async url => { await open(url) }, config.clientId, detectHostClientName({ homeDir: home }))
+    async runExclusiveRefresh(task) {
+      let outcome!: { next?: StoredGrant; result: unknown }
+      let failed: unknown
+      let didFail = false
+      await ctx.credentials.modifyRecord(key, async record => {
+        try {
+          outcome = await task(readStoredGrant(record))
+          return outcome.next === undefined ? undefined : { kind: 'grant', payload: outcome.next }
+        } catch (error) {
+          failed = error
+          didFail = true
+          return undefined
+        }
+      })
+      if (didFail) throw failed
+      return outcome.result as never
+    },
+  }, async url => { await open(url) }, config.clientId, detectHostClientName({ homeDir: home }), { homeDir: home })
   const core = new OpcCore(auth, config.dataHome || resolveDshHome())
   const delivery = new AppDelivery(core, config.dataHome || resolveDshHome(), {
     async read(id) {
@@ -59,7 +78,7 @@ export function apply(ctx: Context, config: Config): void {
   const benlaiLlm = mountBenlaiLlmProvider(ctx, auth, core)
   const getEnterpriseDefaultModel = () => benlaiLlm.getDefaultModel()
   const ensureEnterpriseDefaultModel = () => benlaiLlm.ensureDefaultModel()
-  ctx.plugin(OpcRemoteService, { core, delivery, configStore, getEnterpriseDefaultModel })
+  ctx.plugin(OpcRemoteService, { core, delivery, configStore, getEnterpriseDefaultModel, requireLogin: config.requireLogin === true })
   ctx.inject(['systemPrompt'], child => {
     attachAppAgent(child, delivery, { getEnterpriseDefaultModel, ensureEnterpriseDefaultModel })
     attachEnterprisePrompt(child, core)
@@ -91,6 +110,9 @@ export function apply(ctx: Context, config: Config): void {
         if (session.signal.aborted) cancelled(); else changed()
       })
     },
+  }))
+  ctx.effect(() => ctx.on('credentials/record-updated', updatedKey => {
+    if (updatedKey === key) void auth.syncExternalGrant().catch(() => {})
   }))
   ctx.effect(() => () => benlaiLlm.dispose())
   ctx.effect(() => { void auth.restore().catch(() => core.emit('change')); return () => auth.dispose() })

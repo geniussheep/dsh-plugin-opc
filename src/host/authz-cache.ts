@@ -72,13 +72,30 @@ export class ResourceAuthorization {
     this.sync()
     const captured = this.auth.contexts.capture()
     if (this.#sessionExpires > Date.now()) return
-    const token = await this.auth.token(); captured.assertCurrent()
-    const response = await this.auth.http.request('/integration/v1/session', { token, signal: captured.signal })
+    let token = await this.auth.token(); captured.assertCurrent()
+    let response = await this.auth.http.request('/integration/v1/session', { token, signal: captured.signal })
     captured.assertCurrent()
     if (response.status !== 200) {
-      const code = (response.body.error as { code?: string } | undefined)?.code
-      if (response.status === 401 || code === 'SESSION_REVOKED') await this.auth.invalidateSession()
-      throw new OpcError(code ?? 'SESSION_NOT_AUTHORIZED')
+      let code = (response.body.error as { code?: string } | undefined)?.code
+      if (code === 'SESSION_REVOKED' || code === 'SUBJECT_NOT_PROVISIONED') {
+        await this.auth.invalidateSession(code, 'authz-cache', response.status)
+        throw new OpcError(code)
+      }
+      if (response.status === 401) {
+        token = await this.auth.forceRefresh(token)
+        captured.assertCurrent()
+        response = await this.auth.http.request('/integration/v1/session', { token, signal: captured.signal })
+        captured.assertCurrent()
+        if (response.status !== 200) {
+          code = (response.body.error as { code?: string } | undefined)?.code
+          if (response.status === 401 || code === 'SESSION_REVOKED' || code === 'SUBJECT_NOT_PROVISIONED') {
+            await this.auth.invalidateSession(code ?? 'SESSION_REVOKED', 'authz-cache', response.status)
+          }
+          throw new OpcError(code ?? 'SESSION_NOT_AUTHORIZED')
+        }
+      } else {
+        throw new OpcError(code ?? 'SESSION_NOT_AUTHORIZED')
+      }
     }
     if (!Array.isArray(response.body.spaces) || response.body.spaces.length === 0) throw new OpcError('SPACE_FORBIDDEN')
     this.#sessionExpires = Date.now() + 60_000

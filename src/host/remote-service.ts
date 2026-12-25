@@ -159,6 +159,7 @@ export class OpcRemoteService extends TypertRemoteService {
   private readonly host: Context
   private readonly previewServer: KnowledgePreviewServer
   private readonly getEnterpriseDefaultModel?: () => { provider: string; model: string } | undefined
+  private readonly requireLogin: boolean
   constructor(
     ctx: Context,
     options: {
@@ -166,14 +167,16 @@ export class OpcRemoteService extends TypertRemoteService {
       delivery: AppDelivery
       configStore?: OpcConfigStore
       getEnterpriseDefaultModel?: () => { provider: string; model: string } | undefined
+      requireLogin?: boolean
     },
   ) {
     super(ctx, 'opc')
-    const { core, delivery, configStore, getEnterpriseDefaultModel } = options
+    const { core, delivery, configStore, getEnterpriseDefaultModel, requireLogin } = options
     this.host = ctx
     this.core = core
     this.delivery = delivery
     this.getEnterpriseDefaultModel = getEnterpriseDefaultModel
+    this.requireLogin = requireLogin === true
     this.previewServer = new KnowledgePreviewServer(() => this.core.auth.http.base.href, () => this.core.auth.token())
     ctx.effect(() => () => { void this.previewServer.dispose() })
     this.configStore = configStore ?? new OpcConfigStore(delivery.home, {
@@ -455,7 +458,7 @@ export class OpcRemoteService extends TypertRemoteService {
     const state = this.core.auth.state
     const mounted = this.mounts?.list() ?? []
     const cfg = this.configStore.getPayload(this.core.auth.http.base.href)
-    return JSON.stringify({ ...state, knowledgeMentionScopeVersion: 1, mountAvailable: !!this.mounts, mcpConnections: Object.fromEntries(mounted.map(id => { const status = this.manager?.list().find(item => item.name === mcpMountName(id))?.status; return [id, { state: status?.state ?? 'connecting', toolCount: status?.state === 'connected' ? status.toolCount : 0 }] })), pinnedScopes: this.core.scopes.pins(), pinnedScopeDetails: this.core.scopes.pinDetails(), mountedServices: mounted, approvals: [...this.pendingApprovals].map(([id, pending]) => ({ id, contextId: pending.contextId, serviceName: this.core.resolveMcpServiceName(pending.prompt.serviceId) ?? pending.prompt.serviceId, ...pending.prompt })), opcConfig: { platformBaseUrl: cfg.platform_base, appDomainRoot: cfg.effective_app_domain_root, rawAppDomainRoot: cfg.app_domain_root, defaultPort: cfg.app_default_port, workbenchName: cfg.workbench_name }, context: state.context ? { ...state.context, contextId: contextId(state.context), applicationContextId: this.core.auth.contexts.applicationContextId, epoch: this.core.auth.contexts.epoch } : null })
+    return JSON.stringify({ ...state, requireLogin: this.requireLogin, knowledgeMentionScopeVersion: 1, mountAvailable: !!this.mounts, mcpConnections: Object.fromEntries(mounted.map(id => { const status = this.manager?.list().find(item => item.name === mcpMountName(id))?.status; return [id, { state: status?.state ?? 'connecting', toolCount: status?.state === 'connected' ? status.toolCount : 0 }] })), pinnedScopes: this.core.scopes.pins(), pinnedScopeDetails: this.core.scopes.pinDetails(), mountedServices: mounted, approvals: [...this.pendingApprovals].map(([id, pending]) => ({ id, contextId: pending.contextId, serviceName: this.core.resolveMcpServiceName(pending.prompt.serviceId) ?? pending.prompt.serviceId, ...pending.prompt })), opcConfig: { platformBaseUrl: cfg.platform_base, appDomainRoot: cfg.effective_app_domain_root, rawAppDomainRoot: cfg.app_domain_root, defaultPort: cfg.app_default_port, workbenchName: cfg.workbench_name }, context: state.context ? { ...state.context, contextId: contextId(state.context), applicationContextId: this.core.auth.contexts.applicationContextId, epoch: this.core.auth.contexts.epoch } : null })
   }
   @Remote({ mode: 'stream' })
   async *watchState(signal: AbortSignal): AsyncIterable<string> {
@@ -473,6 +476,8 @@ export class OpcRemoteService extends TypertRemoteService {
   async startLogin(): Promise<string> { return JSON.stringify(await this.core.auth.startLogin()) }
   @Remote
   async cancelLogin(): Promise<void> { this.core.auth.cancelLogin() }
+  @Remote
+  async retryRestore(): Promise<void> { await this.core.auth.retryRestore() }
   @Remote
   async logout(): Promise<void> { await this.core.auth.logout() }
   @Remote

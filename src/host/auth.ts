@@ -1,19 +1,94 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { hostname, platform, arch } from 'node:os'
+import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { ContextStore, OpcError, type EnterpriseContext } from './context.ts'
 import { parsePlatformBaseUrl, PlatformHttp, TokenRefresh, type PlatformResponse } from './http.ts'
 
-export interface StoredGrant { refreshToken: string; platformBaseUrl: string; lastContext: EnterpriseContext }
-/** Implemented by the host's namespaced credentials service; never local plaintext files. */
-export interface GrantStore { read(): Promise<StoredGrant | undefined>; write(value: StoredGrant): Promise<void>; delete(): Promise<void> }
+export type AuthStatus = 'restoring' | 'signed_in' | 'signed_out' | 'restore_failed'
+export interface AuthDiagnosticEvent {
+  source: string
+  action: string
+  code?: string
+  httpStatus?: number
+  at: string
+}
+export interface StoredGrant {
+  refreshToken: string
+  platformBaseUrl: string
+  lastContext: EnterpriseContext
+  deviceId?: string
+}
+export interface GrantStore {
+  read(): Promise<StoredGrant | undefined>
+  write(value: StoredGrant): Promise<void>
+  delete(): Promise<void>
+  runExclusiveRefresh?<T>(
+    task: (current: StoredGrant | undefined) => Promise<{ next?: StoredGrant; result: T }>,
+  ): Promise<T>
+}
 export interface PublicAuthState {
-  signedIn: boolean; loginInProgress: boolean; loginAuthorizeUrl?: string
+  signedIn: boolean
+  authStatus: AuthStatus
+  loginInProgress: boolean
+  loginAuthorizeUrl?: string
   loginError?: { code: string; message: string }
+  restoreError?: { code: string; message: string }
+  lastSignOutReason?: { code: string; message: string; at: string }
   context: EnterpriseContext | null
   hostClientName: HostClientName
 }
+export interface AuthManagerOptions {
+  homeDir?: string
+  deviceId?: string
+  retryDelaysMs?: readonly number[]
+  onDiagnostic?: (event: AuthDiagnosticEvent) => void
+}
+const HARD_REVOCATION_CODES = new Set(['REFRESH_REUSE_DETECTED', 'SESSION_REVOKED', 'SUBJECT_NOT_PROVISIONED'])
+const WRITE_RETRY_DELAYS_MS = [150, 400]
+const DEFAULT_RESTORE_RETRY_DELAYS_MS = [5_000, 15_000, 30_000, 60_000]
+const DEVICE_ID_PATTERN = /^[0-9a-f]{32}$/
+
+function seedDeviceId(fallbackHost?: string): string {
+  return createHash('sha256').update(`${fallbackHost ?? hostname()}:${platform()}:${arch()}`).digest('hex').slice(0, 32)
+}
+
+export function resolveStableDeviceId(homeDir?: string, fallbackHost?: string): string {
+  const seed = seedDeviceId(fallbackHost)
+  if (!homeDir) return seed
+  const dir = join(homeDir, 'opc')
+  const filePath = join(dir, 'device-id')
+  try {
+    const existing = readFileSync(filePath, 'utf8').trim()
+    if (DEVICE_ID_PATTERN.test(existing)) return existing
+  } catch {
+  }
+  try {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(filePath, `${seed}\n`, { mode: 0o600 })
+  } catch {
+  }
+  return seed
+}
+
+function samePlatformBase(left: string, right: string): boolean {
+  try {
+    return parsePlatformBaseUrl(left).href === parsePlatformBaseUrl(right).href
+  } catch {
+    return left === right
+  }
+}
+
+function responseErrorCode(response: PlatformResponse): string {
+  return text((response.body.error as { code?: unknown } | undefined)?.code)
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
 function text(value: unknown): string { return typeof value === 'string' ? value : '' }
 
 const LOGIN_ERROR_MESSAGES: Record<string, string> = {
@@ -28,6 +103,8 @@ const LOGIN_ERROR_MESSAGES: Record<string, string> = {
   access_denied: '企业授权已取消或未通过，请重试。',
   INVALID_TOKEN_RESPONSE: '平台返回的登录令牌格式无效，请重试或联系管理员。',
   INVALID_SESSION_RESPONSE: '平台返回的会话信息无效，请重试或联系管理员。',
+  SESSION_REVOKED: '企业登录会话已失效，请重新登录。',
+  REFRESH_REUSE_DETECTED: '企业登录凭据已在其他会话中更新或失效，请重新登录。',
   PLATFORM_REQUEST_FAILED: '平台登录请求失败，请检查平台网关配置后重试。',
 }
 
@@ -149,20 +226,91 @@ export class AuthManager extends EventEmitter {
   #writes: Promise<void> = Promise.resolve()
   #login: { server: Server; controller: AbortController; timer: ReturnType<typeof setTimeout>; url?: string } | undefined
   #error: PublicAuthState['loginError']
+  #restoreError: PublicAuthState['restoreError']
+  #lastSignOutReason: PublicAuthState['lastSignOutReason']
+  #authStatus: AuthStatus = 'signed_out'
+  #retryTimer: ReturnType<typeof setTimeout> | undefined
+  #retryAttempt = 0
+  #disposed = false
   #refreshFlight: TokenRefresh
-  readonly device = createHash('sha256').update(`${hostname()}:${platform()}:${arch()}`).digest('hex').slice(0, 32)
-  constructor(readonly http: PlatformHttp, private readonly grants: GrantStore, private readonly openBrowser: (url: string) => Promise<void>, readonly clientId = 'work-desktop', private readonly hostClientName: HostClientName = detectHostClientName()) {
+  #deviceId: string
+  readonly #retryDelaysMs: readonly number[]
+  readonly #onDiagnostic?: (event: AuthDiagnosticEvent) => void
+  get device(): string { return this.#deviceId }
+  constructor(
+    readonly http: PlatformHttp,
+    private readonly grants: GrantStore,
+    private readonly openBrowser: (url: string) => Promise<void>,
+    readonly clientId = 'work-desktop',
+    private readonly hostClientName: HostClientName = detectHostClientName(),
+    options: AuthManagerOptions = {},
+  ) {
     super()
+    this.#deviceId = options.deviceId || resolveStableDeviceId(options.homeDir)
+    this.#retryDelaysMs = options.retryDelaysMs ?? DEFAULT_RESTORE_RETRY_DELAYS_MS
+    this.#onDiagnostic = options.onDiagnostic
     this.#refreshFlight = new TokenRefresh(() => this.refresh())
   }
   get state(): PublicAuthState {
-    return { signedIn: this.contexts.current !== null, loginInProgress: !!this.#login, loginAuthorizeUrl: this.#login?.url, loginError: this.#error, context: this.contexts.current, hostClientName: this.hostClientName }
+    return {
+      signedIn: this.contexts.current !== null,
+      authStatus: this.#authStatus,
+      loginInProgress: !!this.#login,
+      loginAuthorizeUrl: this.#login?.url,
+      loginError: this.#error,
+      restoreError: this.#restoreError,
+      lastSignOutReason: this.#lastSignOutReason,
+      context: this.contexts.current,
+      hostClientName: this.hostClientName,
+    }
   }
   private changed(): void { this.emit('change', this.state) }
+  private emitDiagnostic(source: string, action: string, code?: string, httpStatus?: number): void {
+    const event: AuthDiagnosticEvent = { source, action, at: new Date().toISOString(), ...(code ? { code } : {}), ...(httpStatus !== undefined ? { httpStatus } : {}) }
+    this.#onDiagnostic?.(event)
+    this.emit('auth-diagnostic', event)
+    console.warn(`[dsh-plugin-opc:auth] ${action} source=${source}${code ? ` code=${code}` : ''}${httpStatus !== undefined ? ` status=${httpStatus}` : ''}`)
+  }
+  private clearRetryTimer(): void {
+    if (this.#retryTimer !== undefined) {
+      clearTimeout(this.#retryTimer)
+      this.#retryTimer = undefined
+    }
+  }
+  private scheduleRestoreRetry(): void {
+    if (this.#disposed || this.contexts.current !== null || !this.#refresh || this.#retryDelaysMs.length === 0) return
+    this.clearRetryTimer()
+    const delay = this.#retryDelaysMs[Math.min(this.#retryAttempt, this.#retryDelaysMs.length - 1)]
+    this.#retryAttempt++
+    const timer = setTimeout(() => {
+      this.#retryTimer = undefined
+      if (this.#disposed || this.contexts.current !== null) return
+      void this.restore().catch(() => {})
+    }, delay)
+    timer.unref?.()
+    this.#retryTimer = timer
+  }
   private persist(action: () => Promise<void>): Promise<void> {
     const next = this.#writes.then(action)
-    this.#writes = next.catch(() => {}) // caller owns failure; retain queue usability
+    this.#writes = next.catch(() => {})
     return next
+  }
+  private async writeGrantWithRetry(payload: StoredGrant, revision: number): Promise<void> {
+    let lastError: unknown
+    for (let attempt = 0; attempt <= WRITE_RETRY_DELAYS_MS.length; attempt++) {
+      try {
+        await this.persist(async () => {
+          if (revision !== this.#revision) throw new OpcError('CONTEXT_CHANGED')
+          await this.grants.write(payload)
+        })
+        return
+      } catch (error) {
+        if (error instanceof OpcError && error.code === 'CONTEXT_CHANGED') throw error
+        lastError = error
+        if (attempt < WRITE_RETRY_DELAYS_MS.length) await sleep(WRITE_RETRY_DELAYS_MS[attempt])
+      }
+    }
+    throw lastError
   }
   private sessionContext(view: Record<string, unknown>, old: EnterpriseContext | null, newLogin = false): EnterpriseContext {
     const subject = text(view.subject)
@@ -179,16 +327,34 @@ export class AuthManager extends EventEmitter {
       }),
     }
   }
+  async forceRefresh(failedToken?: string): Promise<string> {
+    if (failedToken && this.#access && this.#access !== failedToken && Date.now() < this.#expiresAt - 120_000) {
+      return this.#access
+    }
+    return this.#refreshFlight.run()
+  }
   async syncSession(): Promise<void> {
     const revision = this.#revision
     const request = ++this.#sessionRequest
-    const token = await this.token()
+    let token = await this.token()
     const isCurrent = () => revision === this.#revision && request === this.#sessionRequest && token === this.#access
     if (!isCurrent()) throw new OpcError('CONTEXT_CHANGED')
-    const response = await this.http.request('/integration/v1/session', { token })
+    let response = await this.http.request('/integration/v1/session', { token })
     if (!isCurrent()) throw new OpcError('CONTEXT_CHANGED')
-    if (response.status === 401 || ['SESSION_REVOKED', 'SUBJECT_NOT_PROVISIONED'].includes(text((response.body.error as { code?: unknown } | undefined)?.code))) {
-      await this.invalidateSession()
+    let code = responseErrorCode(response)
+    if (HARD_REVOCATION_CODES.has(code)) {
+      await this.invalidateSession(code, 'syncSession', response.status)
+      check(response)
+    }
+    if (response.status === 401) {
+      token = await this.forceRefresh(token)
+      if (revision !== this.#revision || request !== this.#sessionRequest) throw new OpcError('CONTEXT_CHANGED')
+      response = await this.http.request('/integration/v1/session', { token })
+      if (!isCurrent()) throw new OpcError('CONTEXT_CHANGED')
+      code = responseErrorCode(response)
+      if (response.status === 401 || HARD_REVOCATION_CODES.has(code)) {
+        await this.invalidateSession(code || 'SESSION_REVOKED', 'syncSession', response.status)
+      }
     }
     const view = check(response)
     const current = this.contexts.current
@@ -199,7 +365,7 @@ export class AuthManager extends EventEmitter {
       this.changed()
     }
   }
-  private async accept(body: Record<string, unknown>, revision: number, newLogin = false): Promise<string> {
+  private async prepareTokenResult(body: Record<string, unknown>, revision: number, newLogin: boolean) {
     if (revision !== this.#revision) throw new OpcError('CONTEXT_CHANGED')
     const access = text(body.access_token), refresh = text(body.refresh_token)
     if (!access || !refresh || typeof body.expires_in !== 'number' || body.expires_in <= 0) throw new OpcError('INVALID_TOKEN_RESPONSE')
@@ -208,43 +374,118 @@ export class AuthManager extends EventEmitter {
     if (revision !== this.#revision) throw new OpcError('CONTEXT_CHANGED')
     const old = this.contexts.current
     const context = this.sessionContext(view, old, newLogin)
+    const grant: StoredGrant = {
+      refreshToken: refresh,
+      platformBaseUrl: this.http.base.href,
+      lastContext: context,
+      deviceId: this.#deviceId,
+    }
+    return { access, refresh, expiresIn: body.expires_in, old, context, grant }
+  }
+  private commitTokenResult(result: { access: string; refresh: string; expiresIn: number; old: EnterpriseContext | null; context: EnterpriseContext }): string {
+    this.clearRetryTimer()
+    this.#retryAttempt = 0
+    this.#access = result.access
+    this.#refresh = result.refresh
+    this.#expiresAt = Date.now() + result.expiresIn * 1000
+    this.#authStatus = 'signed_in'
+    this.#restoreError = undefined
+    this.#lastSignOutReason = undefined
+    if (!result.old || JSON.stringify(result.old) !== JSON.stringify(result.context)) this.contexts.replace(result.context)
+    this.changed()
+    return result.access
+  }
+  private async accept(body: Record<string, unknown>, revision: number, newLogin = false): Promise<string> {
+    const prepared = await this.prepareTokenResult(body, revision, newLogin)
     try {
-      await this.persist(async () => {
-        if (revision !== this.#revision) throw new OpcError('CONTEXT_CHANGED')
-        await this.grants.write({ refreshToken: refresh, platformBaseUrl: this.http.base.href, lastContext: context })
-      })
+      await this.writeGrantWithRetry(prepared.grant, revision)
     } catch (error) {
-      // A rotated token must never leave the old durable refresh token reusable.
-      if (revision === this.#revision) await this.clear().catch(() => {})
-      throw error
+      if (error instanceof OpcError && error.code === 'CONTEXT_CHANGED') throw error
+      if (newLogin) {
+        if (revision === this.#revision) await this.clear('CREDENTIAL_WRITE_FAILED', 'accept').catch(() => {})
+        throw error
+      }
+      this.emitDiagnostic('accept', 'grant-write-failed', error instanceof OpcError ? error.code : 'WRITE_FAILED')
     }
     if (revision !== this.#revision) {
-      // Cancellation may arrive while the credential backend is writing. Remove
-      // only this abandoned grant, never a later login's serialized replacement.
       await this.persist(async () => {
-        if ((await this.grants.read())?.refreshToken === refresh) await this.grants.delete()
+        if ((await this.grants.read())?.refreshToken === prepared.refresh) await this.grants.delete()
       })
       throw new OpcError('CONTEXT_CHANGED')
     }
-    this.#access = access; this.#refresh = refresh; this.#expiresAt = Date.now() + body.expires_in * 1000
-    if (!old || JSON.stringify(old) !== JSON.stringify(context)) this.contexts.replace(context)
-    this.changed()
-    return access
+    return this.commitTokenResult(prepared)
+  }
+  async syncExternalGrant(): Promise<void> {
+    if (this.#login) return
+    const stored = await this.grants.read()
+    if (this.#login) return
+    if (!stored) {
+      if (this.contexts.current !== null || this.#refresh) {
+        await this.clear('SESSION_REVOKED', 'syncExternalGrant', undefined, { deleteGrant: false })
+      }
+      return
+    }
+    if (!samePlatformBase(stored.platformBaseUrl, this.http.base.href)) return
+    if (stored.deviceId) this.#deviceId = stored.deviceId
+    if (stored.refreshToken && stored.refreshToken !== this.#refresh) {
+      this.#refresh = stored.refreshToken
+    }
   }
   async restore(): Promise<void> {
     const revision = this.#revision
+    this.clearRetryTimer()
     const stored = await this.grants.read()
-    if (revision !== this.#revision || !stored || stored.platformBaseUrl !== this.http.base.href) return
+    if (revision !== this.#revision) return
+    if (!stored || !samePlatformBase(stored.platformBaseUrl, this.http.base.href)) {
+      this.#authStatus = 'signed_out'
+      this.#restoreError = undefined
+      this.changed()
+      return
+    }
+    if (stored.deviceId) this.#deviceId = stored.deviceId
     this.#refresh = stored.refreshToken
+    this.#authStatus = 'restoring'
+    this.#restoreError = undefined
+    this.changed()
     try {
       await this.#refreshFlight.run()
     } catch (error) {
-      if (revision !== this.#revision || !this.#refresh) throw error
-      if (error instanceof OpcError && ['REFRESH_REUSE_DETECTED', 'SESSION_REVOKED', 'SUBJECT_NOT_PROVISIONED'].includes(error.code)) throw error
-      await new Promise(resolve => setTimeout(resolve, 1500))
+      if (revision !== this.#revision) throw error
+      if (error instanceof OpcError && HARD_REVOCATION_CODES.has(error.code)) {
+        this.#authStatus = 'signed_out'
+        this.#restoreError = undefined
+        this.clearRetryTimer()
+        this.changed()
+        throw error
+      }
+      if (!this.#refresh) throw error
+      await sleep(1500)
       if (revision !== this.#revision || !this.#refresh) return
-      await this.#refreshFlight.run()
+      try {
+        await this.#refreshFlight.run()
+      } catch (retryError) {
+        if (revision !== this.#revision) throw retryError
+        if (retryError instanceof OpcError && HARD_REVOCATION_CODES.has(retryError.code)) {
+          this.#authStatus = 'signed_out'
+          this.#restoreError = undefined
+          this.clearRetryTimer()
+          this.changed()
+          throw retryError
+        }
+        const code = retryError instanceof OpcError ? retryError.code : 'NETWORK_ERROR'
+        this.#authStatus = 'restore_failed'
+        this.#restoreError = { code, message: describeLoginError(code) }
+        this.emitDiagnostic('restore', 'restore-failed-transient', code)
+        this.changed()
+        this.scheduleRestoreRetry()
+        throw retryError
+      }
     }
+  }
+  async retryRestore(): Promise<void> {
+    if (this.contexts.current !== null) return
+    this.clearRetryTimer()
+    await this.restore()
   }
   async token(): Promise<string> {
     this.contexts.capture()
@@ -253,33 +494,88 @@ export class AuthManager extends EventEmitter {
   }
   private async refresh(): Promise<string> {
     const revision = this.#revision
-    if (!this.#refresh) throw new OpcError('ENTERPRISE_NOT_AUTHENTICATED')
+    if (!this.#refresh && !this.grants.runExclusiveRefresh) throw new OpcError('ENTERPRISE_NOT_AUTHENTICATED')
+    let revokedCode: string | undefined
     try {
-      return await this.accept(check(await this.http.request('/integration/v1/auth/refresh', { body: { refresh_token: this.#refresh, client_id: this.clientId, device: this.device } })), revision)
+      if (typeof this.grants.runExclusiveRefresh === 'function') {
+        const prepared = await this.grants.runExclusiveRefresh(async current => {
+          if (revision !== this.#revision) throw new OpcError('CONTEXT_CHANGED')
+          let activeRefresh = this.#refresh
+          let activeDevice = this.#deviceId
+          if (current === undefined) {
+            if (this.contexts.current !== null || this.#access) {
+              revokedCode = 'SESSION_REVOKED'
+            }
+            throw new OpcError('ENTERPRISE_NOT_AUTHENTICATED')
+          }
+          if (!samePlatformBase(current.platformBaseUrl, this.http.base.href)) {
+            throw new OpcError('ENTERPRISE_NOT_AUTHENTICATED')
+          }
+          if (current.deviceId) {
+            activeDevice = current.deviceId
+            this.#deviceId = current.deviceId
+          }
+          if (current.refreshToken && current.refreshToken !== activeRefresh) {
+            activeRefresh = current.refreshToken
+            this.#refresh = current.refreshToken
+          }
+          if (!activeRefresh) throw new OpcError('ENTERPRISE_NOT_AUTHENTICATED')
+          const body = check(await this.http.request('/integration/v1/auth/refresh', {
+            body: { refresh_token: activeRefresh, client_id: this.clientId, device: activeDevice },
+          }))
+          const next = await this.prepareTokenResult(body, revision, false)
+          next.grant.deviceId = activeDevice
+          return { next: next.grant, result: next }
+        })
+        if (revision !== this.#revision) throw new OpcError('CONTEXT_CHANGED')
+        return this.commitTokenResult(prepared)
+      }
+      return await this.accept(check(await this.http.request('/integration/v1/auth/refresh', { body: { refresh_token: this.#refresh, client_id: this.clientId, device: this.#deviceId } })), revision)
     } catch (error) {
-      if (revision === this.#revision && error instanceof OpcError && ['REFRESH_REUSE_DETECTED', 'SESSION_REVOKED', 'SUBJECT_NOT_PROVISIONED'].includes(error.code)) await this.clear()
+      if (revision === this.#revision) {
+        if (revokedCode) {
+          await this.clear(revokedCode, 'refresh', undefined, { deleteGrant: false })
+        } else if (error instanceof OpcError && HARD_REVOCATION_CODES.has(error.code)) {
+          await this.clear(error.code, 'refresh')
+        }
+      }
       throw error
     }
   }
-  private async clear(): Promise<void> {
+  private async clear(reasonCode?: string, source?: string, httpStatus?: number, options?: { deleteGrant?: boolean; isLogout?: boolean }): Promise<void> {
+    this.clearRetryTimer()
+    this.#retryAttempt = 0
     this.#revision++
     this.cancelLogin()
-    this.#access = ''; this.#refresh = ''; this.#expiresAt = 0
-    this.contexts.replace(null); this.changed()
-    await this.persist(() => this.grants.delete())
+    this.#access = ''
+    this.#refresh = ''
+    this.#expiresAt = 0
+    this.#authStatus = 'signed_out'
+    this.#restoreError = undefined
+    if (options?.isLogout) {
+      this.#lastSignOutReason = undefined
+    } else if (reasonCode) {
+      this.#lastSignOutReason = { code: reasonCode, message: describeLoginError(reasonCode), at: new Date().toISOString() }
+      this.emitDiagnostic(source ?? 'auth', 'session-cleared', reasonCode, httpStatus)
+    }
+    this.contexts.replace(null)
+    this.changed()
+    if (options?.deleteGrant !== false) await this.persist(() => this.grants.delete())
   }
-  async invalidateSession(): Promise<void> { await this.clear() }
+  async invalidateSession(reasonCode?: string, source?: string, httpStatus?: number): Promise<void> {
+    await this.clear(reasonCode, source, httpStatus)
+  }
   async setPlatformBase(baseUrl: string): Promise<boolean> {
     const next = parsePlatformBaseUrl(baseUrl)
     if (next.href === this.http.base.href) return false
-    await this.invalidateSession()
+    await this.invalidateSession(undefined, 'setPlatformBase')
     this.http.setBase(next.href)
     this.changed()
     return true
   }
   async logout(): Promise<void> {
     const refresh = this.#refresh, access = this.#access
-    await this.clear()
+    await this.clear(undefined, 'logout', undefined, { isLogout: true })
     if (refresh) {
       try { await this.http.request('/integration/v1/auth/logout', { token: access, body: { refresh_token: refresh, client_id: this.clientId } }) }
       catch (error) { this.emit('logout-remote-failed', error instanceof OpcError ? error.code : 'NETWORK_ERROR') }
@@ -292,6 +588,7 @@ export class AuthManager extends EventEmitter {
     this.#revision++; this.#login = undefined; clearTimeout(login.timer); login.controller.abort(); login.server.close(); this.changed()
   }
   async startLogin(): Promise<{ authorizeUrl: string }> {
+    this.clearRetryTimer()
     this.cancelLogin(); this.#revision++; this.#error = undefined
     const revision = this.#revision
     const verifier = randomBytes(48).toString('base64url'), state = randomBytes(32).toString('base64url')
@@ -348,5 +645,5 @@ export class AuthManager extends EventEmitter {
       return { authorizeUrl: url.href }
     } catch (error) { if (this.#login?.server === server) this.cancelLogin(); throw error }
   }
-  async dispose(): Promise<void> { this.#revision++; this.cancelLogin(); this.contexts.replace(null); this.removeAllListeners() }
+  async dispose(): Promise<void> { this.#disposed = true; this.clearRetryTimer(); this.#revision++; this.cancelLogin(); this.contexts.replace(null); this.removeAllListeners() }
 }
