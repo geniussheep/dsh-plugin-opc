@@ -1,5 +1,49 @@
+import { createHash } from 'node:crypto'
 import { Client, SdkHttpError, SSEClientTransport, SseError, StreamableHTTPClientTransport, UnauthorizedError } from '@modelcontextprotocol/client'
 import { OpcError } from './context.ts'
+
+interface PooledDirectClient {
+  client: Client
+  fetcher: typeof fetch
+  currentSignal?: AbortSignal
+  connected: boolean
+  inFlight: number
+  queue: Promise<void>
+  idleTimer?: ReturnType<typeof setTimeout>
+}
+
+const directClientPool = new Map<string, PooledDirectClient>()
+const DIRECT_CLIENT_IDLE_MS = 60_000
+
+function poolKeyOf(transportType: 'http-streamable' | 'sse', endpoint: URL, bearer: string | undefined): string {
+  const bearerHash = createHash('sha256').update(bearer ?? '').digest('hex')
+  return `${transportType}\0${endpoint.href}\0${bearerHash}`
+}
+
+function clearIdleTimer(entry: PooledDirectClient): void {
+  if (entry.idleTimer) {
+    clearTimeout(entry.idleTimer)
+    entry.idleTimer = undefined
+  }
+}
+
+function scheduleIdleEviction(key: string, entry: PooledDirectClient): void {
+  clearIdleTimer(entry)
+  entry.idleTimer = setTimeout(() => {
+    if (directClientPool.get(key) === entry && entry.inFlight === 0) {
+      directClientPool.delete(key)
+      void entry.client.close().catch(() => {})
+    }
+  }, DIRECT_CLIENT_IDLE_MS)
+  entry.idleTimer.unref()
+}
+
+export async function closeDirectMcpClients(): Promise<void> {
+  const entries = [...directClientPool.values()]
+  directClientPool.clear()
+  for (const entry of entries) clearIdleTimer(entry)
+  await Promise.allSettled(entries.map(entry => entry.client.close().catch(() => {})))
+}
 
 function httpStatusOf(error: unknown): number | undefined {
   let current: unknown = error
@@ -48,6 +92,28 @@ export async function callDirectMcp(
   bearer: string | undefined, signal: AbortSignal, fetcher: typeof fetch, timeoutMs?: number,
 ): Promise<unknown> {
   const { endpoint, transportType } = assertDirectConnection(connection)
+  const key = poolKeyOf(transportType, endpoint, bearer)
+  let entry = directClientPool.get(key)
+  if (entry && entry.fetcher !== fetcher) {
+    directClientPool.delete(key)
+    clearIdleTimer(entry)
+    void entry.client.close().catch(() => {})
+    entry = undefined
+  }
+  if (!entry) {
+    const created: PooledDirectClient = {
+      client: new Client({ name: 'WorkOPC', version: '1.0.0' }, {
+        versionNegotiation: { mode: transportType === 'sse' ? 'legacy' : 'auto' },
+      }),
+      fetcher,
+      connected: false,
+      inFlight: 0,
+      queue: Promise.resolve(),
+    }
+    entry = created
+    directClientPool.set(key, entry)
+  }
+  const activeEntry = entry
   const directFetch: typeof fetch = (input, init) => {
     const request = new Request(input, init)
     if (new URL(request.url).origin !== endpoint.origin) {
@@ -55,43 +121,62 @@ export async function callDirectMcp(
     }
     const headers = new Headers(request.headers)
     if (bearer) headers.set('Authorization', `Bearer ${bearer}`)
-    return fetcher(new Request(request, { headers, redirect: 'error', signal: AbortSignal.any([signal, request.signal]) }))
+    const activeSignal = activeEntry.currentSignal
+      ? AbortSignal.any([activeEntry.currentSignal, request.signal])
+      : request.signal
+    return fetcher(new Request(request, { headers, redirect: 'error', signal: activeSignal }))
   }
-  const transport = transportType === 'sse'
-    ? new SSEClientTransport(endpoint, { fetch: directFetch })
-    : new StreamableHTTPClientTransport(endpoint, { fetch: directFetch })
-  const client = new Client({ name: 'WorkOPC', version: '1.0.0' }, {
-    versionNegotiation: { mode: transportType === 'sse' ? 'legacy' : 'auto' },
-  })
-  let submitted = false
-  try {
-    await client.connect(transport, { signal })
-    signal.throwIfAborted()
-    submitted = true
-    return await client.callTool({ name: toolName, arguments: args }, { signal, ...(timeoutMs !== undefined ? { timeout: timeoutMs } : {}) })
-  } catch (error) {
-    if (error instanceof OpcError) throw error
-    const status = httpStatusOf(error)
-    if (error instanceof UnauthorizedError || status === 401 || status === 403) {
-      throw new OpcError(
-        'MCP_DIRECT_UNAUTHORIZED',
-        status === 403
-          ? 'MCP 网关拒绝访问（HTTP 403），请核对当前账号权限或路由认证配置。'
-          : 'MCP 网关拒绝了当前凭证（HTTP 401），请核对路由的 JWT 密钥或认证配置。',
-      )
-    }
-    if (submitted) {
-      if (status !== undefined && status >= 400 && status < 500) {
-        throw new OpcError('MCP_DIRECT_REQUEST_FAILED', `MCP 网关拒绝了本次请求（HTTP ${status}），请检查调用参数或网关配置。`)
+  clearIdleTimer(activeEntry)
+  activeEntry.inFlight += 1
+  const run = async () => {
+    let submitted = false
+    activeEntry.currentSignal = signal
+    try {
+      if (!activeEntry.connected) {
+        const transport = transportType === 'sse'
+          ? new SSEClientTransport(endpoint, { fetch: directFetch })
+          : new StreamableHTTPClientTransport(endpoint, { fetch: directFetch })
+        await activeEntry.client.connect(transport, { signal })
+        activeEntry.connected = true
       }
-      throw new OpcError('INVOCATION_UNKNOWN_OUTCOME', 'MCP 调用已发出但未获得确认结果，请核实后再试。')
+      signal.throwIfAborted()
+      submitted = true
+      return await activeEntry.client.callTool({ name: toolName, arguments: args }, { signal, ...(timeoutMs !== undefined ? { timeout: timeoutMs } : {}) })
+    } catch (error) {
+      if (directClientPool.get(key) === activeEntry) directClientPool.delete(key)
+      clearIdleTimer(activeEntry)
+      await activeEntry.client.close().catch(() => {})
+      if (error instanceof OpcError) throw error
+      const status = httpStatusOf(error)
+      if (error instanceof UnauthorizedError || status === 401 || status === 403) {
+        throw new OpcError(
+          'MCP_DIRECT_UNAUTHORIZED',
+          status === 403
+            ? 'MCP 网关拒绝访问（HTTP 403），请核对当前账号权限或路由认证配置。'
+            : 'MCP 网关拒绝了当前凭证（HTTP 401），请核对路由的 JWT 密钥或认证配置。',
+        )
+      }
+      if (submitted) {
+        if (status !== undefined && status >= 400 && status < 500) {
+          throw new OpcError('MCP_DIRECT_REQUEST_FAILED', `MCP 网关拒绝了本次请求（HTTP ${status}），请检查调用参数或网关配置。`)
+        }
+        throw new OpcError('INVOCATION_UNKNOWN_OUTCOME', 'MCP 调用已发出但未获得确认结果，请核实后再试。')
+      }
+      if (status !== undefined) {
+        throw new OpcError('MCP_DIRECT_CONNECTION_FAILED', `无法连接到 MCP 服务（HTTP ${status}），请检查地址或网关配置。`)
+      }
+      const detail = networkDetailOf(error)
+      throw new OpcError('MCP_DIRECT_CONNECTION_FAILED', detail ? `无法连接到 MCP 服务（${detail}），请检查地址或网关配置。` : '无法连接到 MCP 服务，请检查地址或网关配置。')
+    } finally {
+      activeEntry.currentSignal = undefined
+      activeEntry.inFlight -= 1
+      if (activeEntry.inFlight === 0 && directClientPool.get(key) === activeEntry) {
+        scheduleIdleEviction(key, activeEntry)
+      }
     }
-    if (status !== undefined) {
-      throw new OpcError('MCP_DIRECT_CONNECTION_FAILED', `无法连接到 MCP 服务（HTTP ${status}），请检查地址或网关配置。`)
-    }
-    const detail = networkDetailOf(error)
-    throw new OpcError('MCP_DIRECT_CONNECTION_FAILED', detail ? `无法连接到 MCP 服务（${detail}），请检查地址或网关配置。` : '无法连接到 MCP 服务，请检查地址或网关配置。')
-  } finally {
-    await client.close().catch(() => {})
   }
+  const previous = activeEntry.queue
+  const result = previous.then(run, run)
+  activeEntry.queue = result.then(() => undefined, () => undefined)
+  return result
 }

@@ -123,3 +123,30 @@ test('RESOURCE_NOT_ACCESSIBLE and SPACE_FORBIDDEN do not abort the turn', async 
   assert.equal(await beforeStep({ agent }, async () => 'next step'), 'next step')
   assert.equal(await search.execute({ query: '考勤' }, exec), '{"results":[{"id":"doc-2","title":"考勤规范"}],"total":1}')
 })
+
+test('timeout failures block knowledge calls in the same turn without aborting agent pre-step', async () => {
+  for (const code of ['UPSTREAM_TIMEOUT', 'CLIENT_NETWORK_TIMEOUT'] as const) {
+    const tools = new Map<string, ToolDefinition>()
+    const agent = { session: { id: `session-${code}`, snapshotEvents: () => [] } }
+    let beforeStep: ((payload: { agent: typeof agent }, next: () => Promise<unknown>) => Promise<unknown>) | undefined
+    const ctx = {
+      agents: { turnBoundaryOf: () => ({ openTurnStartSeq: 1 }) },
+      on: (_event: string, listener: typeof beforeStep) => { beforeStep = listener },
+      effect: (effect: () => void) => effect(),
+      tools: { register: (tool: ToolDefinition) => tools.set(tool.name, tool) },
+    } as unknown as Context
+    const core = {
+      auth: { contexts: { epoch: 1 } },
+      scopes: { begin() {}, end() {} },
+      async search() { throw new OpcError(code) },
+    } as unknown as OpcCore
+    registerTools(ctx, core)
+    const exec = { agent, signal: new AbortController().signal } as unknown as ToolRunContext
+    const search = tools.get('opc_knowledge_search')!
+    assert.ok(beforeStep)
+
+    await assert.rejects(search.execute({ query: 'slow' }, exec), new RegExp(code))
+    await assert.rejects(search.execute({ query: 'again' }, exec), new RegExp(code))
+    assert.equal(await beforeStep({ agent }, async () => 'next model step'), 'next model step')
+  }
+})

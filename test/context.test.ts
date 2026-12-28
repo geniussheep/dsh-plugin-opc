@@ -99,3 +99,15 @@ test('legacy links display a generic label without a lookup', async () => {
   const sent = await serializeKnowledgeReference(target)
   assert.equal(knowledgeReferenceRule.match(sent, 0, { read: () => undefined })?.data.display, '@OPC 知识库')
 })
+
+test('triple knowledge references stay valid across tenant switches when the space is permitted', () => {
+  const store = new ContextStore(); store.replace(context)
+  const scopes = new KnowledgeScopes(store)
+  const oldId = contextId(context)
+  const triple = (tenant: string, kb: string) => `[OPC 知识库](opc-kb:${oldId}/${tenant}/${kb})`
+  store.switchTenant('B')
+  scopes.begin('s', '1', triple('A', 'selected'))
+  assert.deepEqual(scopes.searchTargets('s', '1'), [{ tenant_id: 'A', knowledge_base_id: 'selected' }])
+  assert.throws(() => scopes.begin('s', '2', triple('C', 'selected')), { code: 'SPACE_FORBIDDEN' })
+  assert.deepEqual(scopes.searchTargets('s', '3', undefined, `opc-kb:${oldId}/A/selected`), [{ tenant_id: 'A', knowledge_base_id: 'selected' }])
+})

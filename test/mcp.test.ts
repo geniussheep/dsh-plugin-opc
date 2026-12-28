@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { AuthManager, type StoredGrant } from '../src/host/auth.ts'
 import { PlatformHttp } from '../src/host/http.ts'
 import { McpBridge } from '../src/host/mcp.ts'
-import { callDirectMcp } from '../src/host/mcp-direct.ts'
+import { callDirectMcp, closeDirectMcpClients } from '../src/host/mcp-direct.ts'
 import { buildSchemaTemplate } from '../src/client/McpServiceDetail.tsx'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -998,6 +998,187 @@ test('MCP invoke without @ mention or service_id falls back to catalog lookup by
 
     await assert.rejects(invoke.execute({ tool_name: 'non_existent_tool', arguments: {} }, exec), { code: 'MCP_SERVICE_REQUIRED' })
   } finally {
+    await auth.dispose()
+  }
+})
+
+test('cross-turn triple @ references for MCP and knowledge stay usable after tenant switch', async () => {
+  const svcId = 'cccccccc-1111-1111-1111-111111111111'
+  const calls: string[] = []
+  const grant: StoredGrant = { refreshToken: 'refresh', platformBaseUrl: 'https://platform.example/', lastContext: {
+    issuer: 'https://platform.example', subject: 'alice', tenant: 'a', spaces: ['a', 'b'], generation: 1,
+  } }
+  const auth = new AuthManager(new PlatformHttp('https://platform.example', 1000, async (url, init) => {
+    const path = new URL(String(url)).pathname
+    calls.push(path)
+    if (path.endsWith('/refresh')) return Response.json({ access_token: 'access', refresh_token: 'new', expires_in: 900, subject: 'alice', spaces: ['a', 'b'], tenant: 'a' })
+    if (path.endsWith('/session')) return Response.json({ spaces: ['a', 'b'] })
+    if (path.endsWith('/resources/knowledge-bases')) return Response.json({ items: [{ resource_kind: 'knowledge_base', tenant_id: 'a', knowledge_base_id: 'kb-1', name: 'KB 1', availability: 'available' }], total: 1, complete: true, includes_shared: true, failures: [] })
+    if (path.endsWith('/knowledge/search')) return Response.json({ results: [{ knowledge_id: 'doc-1', tenant_id: 'a', source_tenant: 'a', knowledge_base_id: 'kb-1', title: 'Doc 1' }] })
+    if (path.endsWith('/services')) return Response.json({ data: { services: [{ service_id: svcId, name: 'Svc', tenant_id: 'a', tools: [{ name: 'ping', input_schema: { type: 'object' } }] }] } })
+    const body = JSON.parse(String(init?.body ?? '{}'))
+    return Response.json({ result: { ok: true, service: body.service_id } })
+  }), { read: async () => grant, write: async () => {}, delete: async () => {} }, async () => {})
+  await auth.restore()
+  try {
+    const oldCtxId = contextId(auth.contexts.capture().context)
+    auth.switchTenant('b')
+    const core = new OpcCore(auth, process.cwd())
+    const tools = new Map<string, ToolDefinition>()
+    const events = [
+      { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: `@「KB 1」[OPC 知识库](opc-kb:${oldCtxId}/a/kb-1) @「Svc」[OPC MCP](opc-mcp:${oldCtxId}/a/${svcId})` }] } },
+      { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: '继续查' }] } },
+    ]
+    const agent = { session: { id: 'cross-turn', snapshotEvents: () => events } }
+    const ctx = {
+      agents: { turnBoundaryOf: () => ({ openTurnStartSeq: 1 }) },
+      on() {},
+      effect: (callback: () => void) => callback(),
+      tools: { register: (tool: ToolDefinition) => tools.set(tool.name, tool) },
+      approval: { overrideOf: () => 'ask', request: async () => 'allowed-once' },
+    } as unknown as Context
+    const exec = { agent, signal: new AbortController().signal } as unknown as ToolRunContext
+    registerTools(ctx, core)
+
+    await tools.get('opc_mcp_invoke')!.execute({ tool_name: 'ping', arguments: {} }, exec)
+    assert.ok(calls.some(p => p.endsWith('/invoke')))
+    const kbOut = JSON.parse(String(await tools.get('opc_knowledge_search')!.execute({ query: 'hello' }, exec)))
+    assert.equal(kbOut.results[0].knowledge_id, 'doc-1')
+  } finally {
+    await auth.dispose()
+  }
+})
+
+test('McpBridge overrides PlatformHttp default timeoutMs for proxy invoke', async () => {
+  const grant: StoredGrant = { refreshToken: 'refresh', platformBaseUrl: 'https://platform.example/', lastContext: {
+    issuer: 'https://platform.example', subject: 'a', tenant: 'a', spaces: ['a'], generation: 1,
+  } }
+  const http = new PlatformHttp('https://platform.example', 30, async (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (path.endsWith('/refresh')) return Response.json({ access_token: 'access', refresh_token: 'new', expires_in: 900, subject: 'a', spaces: ['a'], tenant: 'a' })
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, 80)
+      init?.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(init.signal?.reason) }, { once: true })
+    })
+    return Response.json({ result: { ok: true } })
+  })
+  const auth = new AuthManager(http, { read: async () => grant, write: async () => {}, delete: async () => {} }, async () => {})
+  await auth.restore()
+  try {
+    const mcp = new McpBridge(auth, { pollMs: 1, timeoutMs: 500 })
+    assert.deepEqual(await mcp.invoke({ serviceId: 's', toolName: 'slow' }, async () => 'allowed-once'), { ok: true })
+  } finally {
+    await auth.dispose()
+  }
+})
+
+test('OpcCore dedupes concurrent MCP, KB, and session calls, caches KB directory, and skips empty multi-space fallback', async () => {
+  const counts = { mcp: 0, mcpTenant: 0, kb: 0, session: 0 }
+  const grant: StoredGrant = { refreshToken: 'refresh', platformBaseUrl: 'https://platform.example/', lastContext: {
+    issuer: 'https://platform.example', subject: 'alice', tenant: 'a', spaces: ['a', 'b'], generation: 1,
+  } }
+  const http = new PlatformHttp('https://platform.example', 1000, async url => {
+    const parsed = new URL(String(url))
+    if (parsed.pathname.endsWith('/refresh')) return Response.json({ access_token: 'access', refresh_token: 'new', expires_in: 900, subject: 'alice', spaces: ['a', 'b'], tenant: 'a' })
+    if (parsed.pathname.endsWith('/session')) {
+      counts.session++
+      await new Promise(r => setTimeout(r, 20))
+      return Response.json({ spaces: ['a', 'b'] })
+    }
+    if (parsed.pathname.endsWith('/mcp/services')) {
+      if (parsed.searchParams.has('tenant')) counts.mcpTenant++
+      else counts.mcp++
+      await new Promise(r => setTimeout(r, 20))
+      return Response.json({ data: { services: [] } })
+    }
+    counts.kb++
+    await new Promise(r => setTimeout(r, 20))
+    return Response.json({ items: [{ resource_kind: 'knowledge_base', tenant_id: 'a', knowledge_base_id: 'kb-1', name: 'KB 1', availability: 'available' }], total: 1, complete: true, includes_shared: true, failures: [] })
+  })
+  const auth = new AuthManager(http, { read: async () => grant, write: async () => {}, delete: async () => {} }, async () => {})
+  await auth.restore()
+  try {
+    const core = new OpcCore(auth, process.cwd())
+    await Promise.all([core.listMcpServices(), core.listMcpServices(), core.listMcpServices()])
+    assert.equal(counts.mcp, 1)
+    assert.equal(counts.mcpTenant, 0)
+
+    await Promise.all([core.catalog('knowledge-bases'), core.catalog('knowledge-bases'), core.catalog('knowledge-bases')])
+    assert.equal(counts.kb, 1)
+    await core.catalog('knowledge-bases')
+    assert.equal(counts.kb, 1)
+
+    await Promise.all([core.authz.session(), core.authz.session(), core.authz.session()])
+    assert.equal(counts.session, 1)
+  } finally {
+    await auth.dispose()
+  }
+})
+
+test('proxy MCP failed status includes upstream error detail', async () => {
+  const grant: StoredGrant = { refreshToken: 'refresh', platformBaseUrl: 'https://platform.example/', lastContext: {
+    issuer: 'https://platform.example', subject: 'a', tenant: 'a', spaces: ['a'], generation: 1,
+  } }
+  const http = new PlatformHttp('https://platform.example', 1000, async url => {
+    const path = new URL(String(url)).pathname
+    if (path.endsWith('/refresh')) return Response.json({ access_token: 'access', refresh_token: 'new', expires_in: 900, subject: 'a', spaces: ['a'], tenant: 'a' })
+    return Response.json({ data: { invocation_id: 'inv-err', status: 'failed', error: 'invalid argument: q is required' } })
+  })
+  const auth = new AuthManager(http, { read: async () => grant, write: async () => {}, delete: async () => {} }, async () => {})
+  await auth.restore()
+  try {
+    const mcp = new McpBridge(auth, { pollMs: 1, timeoutMs: 1000 })
+    await assert.rejects(
+      mcp.invoke({ serviceId: 's', toolName: 'search' }, async () => 'allowed-once'),
+      { code: 'MCP_INVOCATION_FAILED', message: /invalid argument: q is required/ },
+    )
+  } finally {
+    await auth.dispose()
+  }
+})
+
+test('direct MCP refreshes stale catalog once on missing tool and reuses connections per bearer', async () => {
+  let listCalls = 0
+  let discoverCalls = 0
+  const grant: StoredGrant = { refreshToken: 'refresh', platformBaseUrl: 'https://platform.example/', lastContext: {
+    issuer: 'https://platform.example', subject: 'a', tenant: 'a', spaces: ['a'], generation: 1,
+  } }
+  const http = new PlatformHttp('https://platform.example', 1000, async url => {
+    const path = new URL(String(url)).pathname
+    if (path.endsWith('/refresh')) return Response.json({ access_token: 'access', refresh_token: 'new', expires_in: 900, subject: 'a', spaces: ['a'], tenant: 'a' })
+    listCalls++
+    const tools = listCalls === 1
+      ? [{ name: 'old_tool', input_schema: { type: 'object' } }]
+      : [{ name: 'old_tool', input_schema: { type: 'object' } }, { name: 'new_tool', input_schema: { type: 'object' } }]
+    return Response.json({
+      direct_mcp: true,
+      data: { services: [{ service_id: 'holo', tenant_id: 'a', tools, connection: { url: 'https://gateway.example/mcp', transport_type: 'http-streamable', work_bearer: true } }] },
+    })
+  })
+  const auth = new AuthManager(http, { read: async () => grant, write: async () => {}, delete: async () => {} }, async () => {})
+  await auth.restore()
+  const core = new OpcCore(auth, process.cwd())
+  const fakeFetcher: typeof fetch = async (input, init) => {
+    const rpc = await new Request(input, init).json() as { id: number; method: string; params?: { name?: string } }
+    if (rpc.method === 'server/discover') {
+      discoverCalls++
+      return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { resultType: 'complete', supportedVersions: ['2026-07-28'], capabilities: { tools: {} }, _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'test', version: '1' } }, ttlMs: 60000, cacheScope: 'private' } })
+    }
+    if (rpc.method === 'notifications/initialized') return new Response(null, { status: 202 })
+    return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { resultType: 'complete', content: [{ type: 'text', text: String(rpc.params?.name ?? 'ok') }] } })
+  }
+  try {
+    const mcp = new McpBridge(auth, { pollMs: 1, timeoutMs: 1000 }, force => core.listMcpServices(force), fakeFetcher)
+    await core.listMcpServices()
+    await mcp.invoke({ serviceId: 'holo', toolName: 'new_tool', arguments: {} }, async () => 'allowed-once')
+    assert.equal(listCalls, 2)
+    await mcp.invoke({ serviceId: 'holo', toolName: 'old_tool', arguments: {} }, async () => 'allowed-once')
+    assert.equal(discoverCalls, 1)
+    await closeDirectMcpClients()
+    await mcp.invoke({ serviceId: 'holo', toolName: 'old_tool', arguments: {} }, async () => 'allowed-once')
+    assert.equal(discoverCalls, 2)
+  } finally {
+    await closeDirectMcpClients()
     await auth.dispose()
   }
 })

@@ -65,14 +65,19 @@ export function registerTools(ctx: Context, core: OpcCore): void {
   const turnPrompt = (agent: ToolAgent, turnStart: number) => agent.session.snapshotEvents().slice(turnStart)
     .flatMap(event => event.type === 'user/message' && event.data.source.kind === 'user'
       ? event.data.content.flatMap(part => part.type === 'text' ? [part.text] : []) : []).join('\n')
-  const latestSessionKnowledgePrompt = (agent: ToolAgent, beforeSeq: number, activeContextId: string): string => {
+  const latestSessionKnowledgePrompt = (agent: ToolAgent, beforeSeq: number, activeContextId: string, spaces: readonly string[]): string => {
     const history = agent.session.snapshotEvents().slice(0, beforeSeq)
     for (let i = history.length - 1; i >= 0; i--) {
       const event = history[i]
       if (!event || event.type !== 'user/message' || event.data?.source?.kind !== 'user') continue
       const text = event.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
-      const refs = [...text.matchAll(/\[OPC 知识库\]\(opc-kb:([a-f0-9]{32})\/[^)]+\)/gu)]
-      if (refs.some(match => match[1] === activeContextId)) return text
+      const refs = [...text.matchAll(/\[OPC 知识库\]\(opc-kb:([a-f0-9]{32})\/([^/)]+)(?:\/([^)]+))?\)/gu)]
+      if (refs.some(match => {
+        if (match[3] !== undefined) {
+          try { return spaces.includes(decodeURIComponent(match[2])) } catch { return false }
+        }
+        return match[1] === activeContextId
+      })) return text
     }
     return ''
   }
@@ -86,9 +91,9 @@ export function registerTools(ctx: Context, core: OpcCore): void {
       if (!prompt.includes('[OPC 知识库](opc-kb:') && !explicitKnowledgeBaseId && !explicitSpace) {
         const pinned = core.scopes.pins?.()?.[session]
         if (!pinned) {
-          const activeContextId = core.auth.contexts.current ? contextId(core.auth.contexts.current) : ''
-          if (activeContextId) {
-            prompt = latestSessionKnowledgePrompt(agent, turnStart, activeContextId)
+          const current = core.auth.contexts.current
+          if (current) {
+            prompt = latestSessionKnowledgePrompt(agent, turnStart, contextId(current), current.spaces)
             implicitCarryover = Boolean(prompt)
           }
         }
@@ -111,19 +116,21 @@ export function registerTools(ctx: Context, core: OpcCore): void {
   }
   ctx.on('agent/pre-step', async ({ agent }, next) => {
     const { openTurnStartSeq } = ctx.agents.turnBoundaryOf(agent.session)
-    if (openTurnStartSeq !== null) failures.assertActive(agent, String(openTurnStartSeq))
+    if (openTurnStartSeq !== null) failures.assertTurnActive(agent, String(openTurnStartSeq))
     return next()
   })
   const output = { schema: { type: 'string' as const }, render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }] }
-  const sessionMcpPrompts = (agent: ToolAgent, beforeSeq: number, activeContextId: string): string[] => {
+  const sessionMcpPrompts = (agent: ToolAgent, beforeSeq: number, spaces: readonly string[]): string[] => {
     const history = agent.session.snapshotEvents().slice(0, beforeSeq)
     const matched: string[] = []
     for (let i = history.length - 1; i >= 0; i--) {
       const event = history[i]
       if (!event || event.type !== 'user/message' || event.data?.source?.kind !== 'user') continue
       const text = event.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
-      const refs = [...text.matchAll(/\[OPC MCP\]\(opc-mcp:([a-f0-9]{32})\/[^)]+\)/gu)]
-      if (refs.some(match => match[1] === activeContextId)) matched.push(text)
+      const refs = [...text.matchAll(/\[OPC MCP\]\(opc-mcp:([a-f0-9]{32})\/([^/)]+)\/([^)]+)\)/gu)]
+      if (refs.some(match => {
+        try { return spaces.includes(decodeURIComponent(match[2])) } catch { return false }
+      })) matched.push(text)
     }
     return matched
   }
@@ -143,8 +150,8 @@ export function registerTools(ctx: Context, core: OpcCore): void {
     const prompt = openTurnStartSeq === null ? '' : turnPrompt(exec.agent, openTurnStartSeq)
     let sessionPrompts: string[] | undefined
     if (!prompt.includes('[OPC MCP](opc-mcp:') && !args.service_id?.trim() && openTurnStartSeq !== null) {
-      const activeContextId = core.auth.contexts.current ? contextId(core.auth.contexts.current) : ''
-      if (activeContextId) sessionPrompts = sessionMcpPrompts(exec.agent, openTurnStartSeq, activeContextId)
+      const current = core.auth.contexts.current
+      if (current) sessionPrompts = sessionMcpPrompts(exec.agent, openTurnStartSeq, current.spaces)
     }
     return resolveMcpTarget(core, args, prompt, exec.signal, requireCatalog, { sessionPrompts, toolName })
   }

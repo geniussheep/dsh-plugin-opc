@@ -60,8 +60,7 @@ export class KnowledgeScopes {
       const triple = /^([a-f0-9]{32})\/([^/]+)\/([^/]+)$/.exec(ref)
       const pair = !triple ? /^([a-f0-9]{32})\/([^/]+)$/.exec(ref) : null
       if (!triple && !pair) throw new OpcError('INVALID_KNOWLEDGE_REFERENCE')
-      const refContextId = triple ? triple[1] : pair![1]
-      const snapshot = this.contexts.capture(refContextId)
+      const snapshot = triple ? this.contexts.capture() : this.contexts.capture(pair![1])
       const tenantId = triple ? decodeURIComponent(triple[2]) : snapshot.context.tenant
       const knowledgeBaseId = decodeURIComponent(triple ? triple[3] : pair![2])
       if (!snapshot.context.spaces.includes(tenantId)) throw new OpcError('SPACE_FORBIDDEN')
@@ -105,7 +104,7 @@ export class KnowledgeScopes {
   searchTargets(session: string, turn: string, space?: string, knowledgeBaseId?: string): Array<{ tenant_id: string; knowledge_base_id?: string }> | { all_spaces: true } {
     const resolvedSpace = this.resolveSpaceId(space)
     const parsed = normalizeKnowledgeBaseRef(knowledgeBaseId)
-    if (parsed.contextId) this.contexts.capture(parsed.contextId)
+    if (parsed.contextId && !parsed.tenantId) this.contexts.capture(parsed.contextId)
     const scopes = this.scopesOf(session, turn)
     if (scopes.length > 0) {
       if (resolvedSpace && parsed.tenantId && resolvedSpace !== parsed.tenantId) {
