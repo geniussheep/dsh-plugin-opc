@@ -46,9 +46,9 @@ export class PlatformHttp {
     } finally { await reader.cancel(); reader.releaseLock() }
     return { bytes: Buffer.concat(chunks), sha256: response.headers.get('X-SHA256') }
   }
-  async request(path: string, options: { body?: unknown; token?: string; signal?: AbortSignal } = {}): Promise<PlatformResponse> {
+  async request(path: string, options: { body?: unknown; token?: string; signal?: AbortSignal; timeoutMs?: number } = {}): Promise<PlatformResponse> {
     if (!path.startsWith('/integration/v1/')) throw new OpcError('INVALID_PLATFORM_PATH')
-    const signal = AbortSignal.any([AbortSignal.timeout(this.timeoutMs), ...(options.signal ? [options.signal] : [])])
+    const signal = AbortSignal.any([AbortSignal.timeout(options.timeoutMs ?? this.timeoutMs), ...(options.signal ? [options.signal] : [])])
     const response = await this.fetcher(new URL(path, this.base), {
       method: options.body === undefined ? 'GET' : 'POST', redirect: 'error', signal,
       headers: { Accept: 'application/json', ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(options.token ? { Authorization: `Bearer ${options.token}` } : {}) },

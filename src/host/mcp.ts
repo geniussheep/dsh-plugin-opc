@@ -47,12 +47,19 @@ function directToolRequiresApproval(toolEntry: unknown): boolean {
   return Boolean(risk) && risk !== 'read' && risk !== 'probe'
 }
 
-/** One submission and one decision; an unknown write outcome is never retried. */
+function mcpFailureDetail(current: Record<string, unknown>): string {
+  const raw = typeof current.error === 'string' ? current.error : typeof current.error_message === 'string' ? current.error_message : ''
+  const trimmed = raw.trim()
+  if (!trimmed) return mcpErrorMessage('MCP_INVOCATION_FAILED')!
+  const detail = trimmed.length > 300 ? `${trimmed.slice(0, 297)}...` : trimmed
+  return `${mcpErrorMessage('MCP_INVOCATION_FAILED')}（${detail}）`
+}
+
 export class McpBridge {
   constructor(
     private readonly auth: AuthManager,
     private readonly options = { pollMs: 1000, timeoutMs: 120_000 },
-    private readonly catalog?: () => Promise<Record<string, unknown>>,
+    private readonly catalog?: (forceRefresh?: boolean) => Promise<Record<string, unknown>>,
     private readonly fetcher: typeof fetch = fetch,
   ) {}
   async invoke(input: { serviceId: string; toolName: string; arguments?: Record<string, unknown>; contextId?: string; tenantId?: string }, approve: RequestApproval, signal?: AbortSignal): Promise<unknown> {
@@ -62,16 +69,27 @@ export class McpBridge {
     const cancelSignal = AbortSignal.any([captured.signal, ...(signal ? [signal] : [])])
     const makeExecSignal = () => AbortSignal.any([captured.signal, AbortSignal.timeout(this.options.timeoutMs), ...(signal ? [signal] : [])])
     let phaseSignal: AbortSignal = makeExecSignal()
-    const catalog = await this.catalog?.()
+    let catalog = await this.catalog?.()
     captured.assertCurrent(); phaseSignal.throwIfAborted()
     if (catalog?.direct_mcp === true) {
-      const services = record(catalog.data).services
-      const service = Array.isArray(services) ? services.map(record).find(
-        row => row.service_id === input.serviceId && row.tenant_id === targetTenant,
-      ) : undefined
-      if (!service) throw new OpcError('MCP_SERVICE_NOT_FOUND')
       const tool = input.toolName.trim()
-      const toolEntry = Array.isArray(service.tools) ? service.tools.find(item => item === tool || record(item).name === tool) : undefined
+      const findDirect = (cat: Record<string, unknown> | undefined) => {
+        const services = record(cat?.data).services
+        const service = Array.isArray(services) ? services.map(record).find(
+          row => row.service_id === input.serviceId && row.tenant_id === targetTenant,
+        ) : undefined
+        const toolEntry = service && Array.isArray(service.tools)
+          ? service.tools.find(item => item === tool || record(item).name === tool)
+          : undefined
+        return { service, toolEntry }
+      }
+      let { service, toolEntry } = findDirect(catalog)
+      if (!service || toolEntry === undefined) {
+        catalog = await this.catalog?.(true)
+        captured.assertCurrent(); phaseSignal.throwIfAborted()
+        ;({ service, toolEntry } = findDirect(catalog))
+      }
+      if (!service) throw new OpcError('MCP_SERVICE_NOT_FOUND')
       if (toolEntry === undefined) {
         throw new OpcError('MCP_TOOL_NOT_FOUND', '该工具未出现在当前企业 MCP 目录中。')
       }
@@ -117,7 +135,7 @@ export class McpBridge {
     const request = async (path: string, activeSignal: AbortSignal, body?: unknown) => {
       activeSignal.throwIfAborted(); captured.assertCurrent()
       const token = await this.auth.token(); captured.assertCurrent(); activeSignal.throwIfAborted()
-      return this.auth.http.request(path, { body, token, signal: activeSignal })
+      return this.auth.http.request(path, { body, token, signal: activeSignal, timeoutMs: this.options.timeoutMs })
     }
     try {
       const args = structuredClone(input.arguments ?? {})
@@ -200,7 +218,7 @@ export class McpBridge {
         captured.assertCurrent(); phaseSignal.throwIfAborted()
         switch (current.status) {
           case 'succeeded': return current.result
-          case 'failed': throw new OpcError('MCP_INVOCATION_FAILED', mcpErrorMessage('MCP_INVOCATION_FAILED'))
+          case 'failed': throw new OpcError('MCP_INVOCATION_FAILED', mcpFailureDetail(current))
           case 'cancelled': throw new OpcError('MCP_INVOCATION_CANCELLED', mcpErrorMessage('MCP_INVOCATION_CANCELLED'))
           case 'denied': throw new OpcError('MCP_INVOCATION_DENIED', mcpErrorMessage('MCP_INVOCATION_DENIED'))
           case 'unknown_outcome': throw new OpcError('INVOCATION_UNKNOWN_OUTCOME', mcpErrorMessage('INVOCATION_UNKNOWN_OUTCOME'))

@@ -62,43 +62,51 @@ export function dedupeResources(items: ResourceItem[]): ResourceItem[] {
 export class ResourceAuthorization {
   #entries = new Map<string, { expires: number; item: ResourceItem }>()
   #sessionExpires = 0
+  #sessionInflight?: { epoch: number; promise: Promise<void> }
   #epoch = -1
   constructor(private readonly auth: AuthManager, private readonly onRevoked: (tenant: string, catalog: string) => Promise<void>) {}
   private sync(): void {
     if (this.#epoch === this.auth.contexts.epoch) return
-    this.#entries.clear(); this.#sessionExpires = 0; this.#epoch = this.auth.contexts.epoch
+    this.#entries.clear(); this.#sessionExpires = 0; this.#sessionInflight = undefined; this.#epoch = this.auth.contexts.epoch
   }
   async session(): Promise<void> {
     this.sync()
     const captured = this.auth.contexts.capture()
     if (this.#sessionExpires > Date.now()) return
-    let token = await this.auth.token(); captured.assertCurrent()
-    let response = await this.auth.http.request('/integration/v1/session', { token, signal: captured.signal })
-    captured.assertCurrent()
-    if (response.status !== 200) {
-      let code = (response.body.error as { code?: string } | undefined)?.code
-      if (code === 'SESSION_REVOKED' || code === 'SUBJECT_NOT_PROVISIONED') {
-        await this.auth.invalidateSession(code, 'authz-cache', response.status)
-        throw new OpcError(code)
-      }
-      if (response.status === 401) {
-        token = await this.auth.forceRefresh(token)
-        captured.assertCurrent()
-        response = await this.auth.http.request('/integration/v1/session', { token, signal: captured.signal })
-        captured.assertCurrent()
-        if (response.status !== 200) {
-          code = (response.body.error as { code?: string } | undefined)?.code
-          if (response.status === 401 || code === 'SESSION_REVOKED' || code === 'SUBJECT_NOT_PROVISIONED') {
-            await this.auth.invalidateSession(code ?? 'SESSION_REVOKED', 'authz-cache', response.status)
+    if (this.#sessionInflight?.epoch === captured.epoch) return this.#sessionInflight.promise
+    const promise = (async () => {
+      let token = await this.auth.token(); captured.assertCurrent()
+      let response = await this.auth.http.request('/integration/v1/session', { token, signal: captured.signal })
+      captured.assertCurrent()
+      if (response.status !== 200) {
+        let code = (response.body.error as { code?: string } | undefined)?.code
+        if (code === 'SESSION_REVOKED' || code === 'SUBJECT_NOT_PROVISIONED') {
+          await this.auth.invalidateSession(code, 'authz-cache', response.status)
+          throw new OpcError(code)
+        }
+        if (response.status === 401) {
+          token = await this.auth.forceRefresh(token)
+          captured.assertCurrent()
+          response = await this.auth.http.request('/integration/v1/session', { token, signal: captured.signal })
+          captured.assertCurrent()
+          if (response.status !== 200) {
+            code = (response.body.error as { code?: string } | undefined)?.code
+            if (response.status === 401 || code === 'SESSION_REVOKED' || code === 'SUBJECT_NOT_PROVISIONED') {
+              await this.auth.invalidateSession(code ?? 'SESSION_REVOKED', 'authz-cache', response.status)
+            }
+            throw new OpcError(code ?? 'SESSION_NOT_AUTHORIZED')
           }
+        } else {
           throw new OpcError(code ?? 'SESSION_NOT_AUTHORIZED')
         }
-      } else {
-        throw new OpcError(code ?? 'SESSION_NOT_AUTHORIZED')
       }
-    }
-    if (!Array.isArray(response.body.spaces) || response.body.spaces.length === 0) throw new OpcError('SPACE_FORBIDDEN')
-    this.#sessionExpires = Date.now() + 60_000
+      if (!Array.isArray(response.body.spaces) || response.body.spaces.length === 0) throw new OpcError('SPACE_FORBIDDEN')
+      this.#sessionExpires = Date.now() + 60_000
+    })().finally(() => {
+      if (this.#sessionInflight?.promise === promise) this.#sessionInflight = undefined
+    })
+    this.#sessionInflight = { epoch: captured.epoch, promise }
+    return promise
   }
   async knowledge(tenant: string, id: string, list: () => Promise<ResourceItem[]>): Promise<ResourceItem> {
     this.sync()

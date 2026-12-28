@@ -25,6 +25,15 @@ const reasons: Readonly<Record<string, string>> = {
   PLATFORM_REQUEST_FAILED: '平台未能完成请求，请联系平台管理员',
 }
 
+const TURN_ABORT_CODES = new Set([
+  'UPSTREAM_AUTH_REJECTED',
+  'AUTH_REQUIRED',
+  'INVALID_ACCESS_TOKEN',
+  'SESSION_REVOKED',
+  'ENTERPRISE_NOT_AUTHENTICATED',
+  'SYSTEM_ADMIN_ACCOUNT_UNSUPPORTED',
+])
+
 export class KnowledgeToolFailures {
   readonly #failures = new WeakMap<object, { turn: string; error: OpcError }>()
   readonly #turnStats = new WeakMap<object, { turn: string; searchCount: number; searchCache: Map<string, string>; scopeMismatchCount: number }>()
@@ -80,6 +89,11 @@ export class KnowledgeToolFailures {
   assertActive(agent: object, turn: string): void {
     const failure = this.#failures.get(agent)
     if (failure?.turn === turn) throw failure.error
+  }
+
+  assertTurnActive(agent: object, turn: string): void {
+    const failure = this.#failures.get(agent)
+    if (failure?.turn === turn && TURN_ABORT_CODES.has(failure.error.code)) throw failure.error
   }
 
   async run<T>(agent: object, turn: string, action: string, signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
