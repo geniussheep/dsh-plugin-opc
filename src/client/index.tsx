@@ -127,6 +127,8 @@ function registerPanels(ctx: Context): void {
     appUpdateConfig: (...args) => unwrap(wire.appUpdateConfig!(...args)),
     appRollback: (...args) => unwrap(wire.appRollback!(...args)),
     appDeleteWithOptions: (...args) => unwrap(wire.appDeleteWithOptions!(...args)),
+    appSearchUsers: (...args) => unwrap(wire.appSearchUsers!(...args)),
+    appUpdateAdmin: (...args) => unwrap(wire.appUpdateAdmin!(...args)),
     appCreateVolumeBackup: (...args) => unwrap(wire.appCreateVolumeBackup!(...args)),
     appVolumeBackupsList: (...args) => unwrap(wire.appVolumeBackupsList!(...args)),
     appSaveVolumeBackupDownload: (...args) => unwrap(wire.appSaveVolumeBackupDownload!(...args)),

@@ -163,11 +163,28 @@ export interface AppVersionItem {
   created_at: string
 }
 
+export interface AppAdminSummary {
+  user_id: string
+  username: string
+  email?: string
+  owner_id?: string
+  is_creator: boolean
+}
+
+export interface AppDirectoryUser {
+  id: string
+  username: string
+  email?: string
+  wecom_active?: boolean
+}
+
 export interface DeployedApp {
   resource_recovery?: boolean
   recoverable_databases?: string[]
   can_manage?: boolean
   can_delete?: boolean
+  can_manage_admins?: boolean
+  admins?: AppAdminSummary[]
   id?: string
   name: string
   slug: string
@@ -379,6 +396,8 @@ export interface OpcApi {
   appUpdateConfig?(slug: string, bodyJson: string, context: string): Promise<string>
   appRollback?(slug: string, payloadJson: string, context: string): Promise<string>
   appDeleteWithOptions?(slug: string, optionsJson: string, context: string): Promise<string>
+  appSearchUsers?(keyword: string, context: string): Promise<string>
+  appUpdateAdmin?(slug: string, payloadJson: string, context: string): Promise<string>
   appCreateVolumeBackup?(slug: string, context: string): Promise<string>
   appVolumeBackupsList?(context: string): Promise<string>
   appSaveVolumeBackupDownload?(id: string, filename: string, context: string): Promise<string>

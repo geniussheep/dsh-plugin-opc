@@ -327,7 +327,18 @@ export class OpcRemoteService extends TypertRemoteService {
       created_at: detail.created_at,
       updated_at: detail.updated_at,
       can_manage: detail.can_manage,
+      can_delete: detail.can_delete,
+      can_manage_admins: detail.can_manage_admins,
+      ...(Array.isArray(detail.admins) ? { admins: detail.admins } : {}),
     })
+  }
+  @Remote
+  async appSearchUsers(keyword: string, expectedContextId: string): Promise<string> {
+    return JSON.stringify(await this.delivery.searchAppUsers(keyword, expectedContextId))
+  }
+  @Remote
+  async appUpdateAdmin(slug: string, payloadJson: string, expectedContextId: string): Promise<string> {
+    return JSON.stringify(await this.delivery.updateAppAdmin(slug, JSON.parse(payloadJson), expectedContextId))
   }
   @Remote
   async appVersions(slug: string, expectedContextId: string): Promise<string> { return JSON.stringify(await this.delivery.versions(slug, expectedContextId)) }

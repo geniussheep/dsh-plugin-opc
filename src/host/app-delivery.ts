@@ -984,7 +984,7 @@ export class AppDelivery {
     }
   }
   async platform(path: string, expected: string, options: { method?: string; body?: unknown; form?: FormData; query?: Record<string, string>; download?: boolean; stream?: boolean; signal?: AbortSignal } = {}): Promise<any> {
-    if (!/^\/(?:check-slug|resources|dockerfile-templates|publish|deliveries|backups(?:\/[A-Za-z0-9_-]+(?:\/download)?)?|[a-z][a-z0-9-]*(?:\/(?:logs|versions(?:\/[0-9]+\/artifacts\/(?:app\.tar|Dockerfile|manifest\.json|delivery\.json|confirmed-deployment\.json))?|deliveries(?:\/[a-f0-9-]+\/artifacts\/(?:app\.tar|delivery\.json))?|database-schema|postgres-resource|metrics|storage(?:\/backups?)?|recheck|verify|rollback|migrate-data|config|config-values|runtime-management|requests\/[A-Za-z0-9_-]+(?:\/(?:assessment|rehearsal|probe|cancel))?))?)?$/.test(path)) throw new Error('不支持的应用操作')
+    if (!/^\/(?:check-slug|resources|users|dockerfile-templates|publish|deliveries|backups(?:\/[A-Za-z0-9_-]+(?:\/download)?)?|[a-z][a-z0-9-]*(?:\/(?:logs|versions(?:\/[0-9]+\/artifacts\/(?:app\.tar|Dockerfile|manifest\.json|delivery\.json|confirmed-deployment\.json))?|deliveries(?:\/[a-f0-9-]+\/artifacts\/(?:app\.tar|delivery\.json))?|database-schema|postgres-resource|metrics|storage(?:\/backups?)?|recheck|verify|rollback|migrate-data|config|config-values|runtime-management|admins|requests\/[A-Za-z0-9_-]+(?:\/(?:assessment|rehearsal|probe|cancel))?))?)?$/.test(path)) throw new Error('不支持的应用操作')
     const scope = this.scope(expected)
     const token = await this.core.auth.token(); scope.assertCurrent()
     const url = new URL('/integration/v1/apps' + (path === '/' ? '' : path), this.core.auth.http.base)
@@ -2937,6 +2937,19 @@ export class AppDelivery {
   async runtimeManagement(slug: string, expected: string, command?: AppDocument) {
     if (!/^[a-z][a-z0-9-]{2,39}$/.test(slug)) throw new Error('无效应用标识')
     return this.platform(`/${slug}/runtime-management`, expected, command ? { method: 'POST', body: command } : {})
+  }
+  async searchAppUsers(keyword: string, expected: string, limit = 20) {
+    const trimmed = keyword.trim()
+    if (!trimmed) return { users: [] }
+    const clamped = Math.min(20, Math.max(1, Math.trunc(Number(limit) || 20)))
+    return this.platform('/users', expected, { query: { keyword: trimmed, limit: String(clamped) } })
+  }
+  async updateAppAdmin(slug: string, payload: AppDocument, expected: string) {
+    if (!/^[a-z][a-z0-9-]{2,39}$/.test(slug)) throw new Error('无效应用标识')
+    const userId = typeof payload?.user_id === 'string' ? payload.user_id.trim() : ''
+    const action = typeof payload?.action === 'string' ? payload.action.trim().toLowerCase() : ''
+    if (!userId || (action !== 'add' && action !== 'remove')) throw new Error('无效管理员参数')
+    return this.platform(`/${slug}/admins`, expected, { method: 'POST', body: { user_id: userId, action } })
   }
   async updateConfig(slug: string, body: AppDocument, expected: string) {
     if (!/^[a-z][a-z0-9-]{2,39}$/.test(slug)) throw new Error('无效应用标识')

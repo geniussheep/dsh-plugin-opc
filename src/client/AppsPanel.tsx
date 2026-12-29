@@ -17,6 +17,7 @@ import type {
 } from './api.ts'
 import { SourceDriftModal } from './SourceDriftModal.tsx'
 import { AppDeleteModal } from './AppDeleteModal.tsx'
+import { AppAdminsTab } from './AppAdminsTab.tsx'
 import { DeletedAppBackupsView } from './DeletedAppBackupsView.tsx'
 import { buildDetailRepairFeedback, detectRuntimeLogFailure, resolveFallbackModelSelection } from './detail-repair.ts'
 import { getIntlLocale, useI18n, translate, type ClientLocale } from './i18n.tsx'
@@ -79,7 +80,7 @@ function runtimeOperationNeedsCheck(operation?: RuntimeOperation | null) {
   return Boolean(operation && (operation.state === 'unknown' || operation.state === 'recovery_unknown' || (operation.state === 'failed' && operation.kind === 'restart')))
 }
 
-type DetailTab = 'configs' | 'storage' | 'versions' | 'logs' | 'resources'
+type DetailTab = 'configs' | 'storage' | 'versions' | 'logs' | 'resources' | 'admins'
 type LogSubTab = 'runtime' | 'build' | 'dockerfile'
 
 interface OpcRuntimeConfig {
@@ -3252,12 +3253,15 @@ export function AppsPanel({
       (matchingJob?.version === detailApp.current_version && matchingJob?.proposal?.delivery_format === 1)
     const activeLocalJob = matchingJob?.version === detailApp.current_version && matchingJob?.status === 'verified' ? matchingJob : undefined
     const showResourceDashboard = detailApp.status === 'running' || (detailApp.current_version ?? 0) > 0
+    const showAdminsTab = Array.isArray(detailApp.admins)
+    const activeDetailTab: DetailTab = detailTab === 'admins' && !showAdminsTab ? 'configs' : detailTab
     const detailTabs: Partial<Record<DetailTab, string>> = {
       configs: t("apps.runtimeConfig"),
       storage: t("apps.storage"),
       versions: t("apps.versions_2", { n: visibleVersions.length }),
       logs: t("apps.logsAndDockerfile"),
       ...(showResourceDashboard ? { resources: t("apps.resourceDashboard") } : {}),
+      ...(showAdminsTab ? { admins: t("apps.admins.tab", { n: detailApp.admins?.length ?? 0 }) } : {}),
     }
 
     const onlineRuntime = api.appRuntimeChange ? runtimeStatus : undefined
@@ -3472,6 +3476,18 @@ export function AppsPanel({
               <span>{t("apps.runtime")}<strong style={{ color: '#0f172a' }}>{detailApp.language || t("apps.unknown")} {detailApp.runtime_version || ''}</strong></span>
               <span>{t("apps.created")}{formatDateTime(detailApp.created_at)}</span>
               <span>{t("apps.updated")}{formatDateTime(detailApp.updated_at)}</span>
+              {showAdminsTab && (detailApp.admins?.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  className="oa-meta-admins-trigger"
+                  onClick={() => setDetailTab('admins')}
+                >
+                  <span>{t("apps.admins.metaLabel")}</span>
+                  <strong style={{ color: 'inherit' }}>
+                    {detailApp.admins!.map(adm => `${adm.is_creator ? '👑 ' : ''}${adm.username}`).join('、')}
+                  </strong>
+                </button>
+              )}
             </div>
           </div>
 
@@ -3479,8 +3495,8 @@ export function AppsPanel({
           <div className="oa-segmented oa-detail-tab-list" role="tablist" aria-label="应用详情">
             {(Object.keys(detailTabs) as DetailTab[]).map((tab, index, tabs) => (
               <button key={tab} id={`${formId}-tab-${tab}`} type="button" role="tab"
-                aria-selected={detailTab === tab} aria-controls={`${formId}-detail-panel`} tabIndex={detailTab === tab ? 0 : -1}
-                className={`oa-segmented-btn ${detailTab === tab ? 'active' : ''}`} onClick={() => setDetailTab(tab)}
+                aria-selected={activeDetailTab === tab} aria-controls={`${formId}-detail-panel`} tabIndex={activeDetailTab === tab ? 0 : -1}
+                className={`oa-segmented-btn ${activeDetailTab === tab ? 'active' : ''}`} onClick={() => setDetailTab(tab)}
                 onKeyDown={event => {
                   const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length
                     : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length
@@ -3495,7 +3511,7 @@ export function AppsPanel({
             ))}
           </div>
 
-          <div id={`${formId}-detail-panel`} role="tabpanel" aria-labelledby={`${formId}-tab-${detailTab}`} tabIndex={0}
+          <div id={`${formId}-detail-panel`} role="tabpanel" aria-labelledby={`${formId}-tab-${activeDetailTab}`} tabIndex={0}
             className={logView ? 'oa-detail-tab-panel oa-detail-log-panel' : 'oa-detail-tab-panel'}>
           {/* Tab 2: Configs */}
           <NoticeModal
@@ -4147,6 +4163,15 @@ export function AppsPanel({
                 {detailLog || (logsError ? t("apps.logsUnavailable") : t("apps.noContent"))}
               </pre>
             </div>
+          )}
+
+          {activeDetailTab === 'admins' && showAdminsTab && (
+            <AppAdminsTab
+              api={api}
+              contextId={contextId}
+              app={detailApp}
+              onAdminsUpdated={admins => setDetailApp(prev => prev ? { ...prev, admins } : prev)}
+            />
           )}
 
           </div>
