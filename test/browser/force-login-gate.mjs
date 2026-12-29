@@ -69,6 +69,7 @@ async function bundleHarness() {
     },
     bundle: true,
     write: false,
+    loader: { '.png': 'dataurl', '.woff2': 'dataurl' },
   })
   return result.outputFiles[0].text
 }
@@ -234,6 +235,7 @@ test('force login gate never re-applies stale inert set by another overlay on st
     },
     bundle: true,
     write: false,
+    loader: { '.png': 'dataurl', '.woff2': 'dataurl' },
   })
   const browser = await chromium.launch({
     executablePath,
@@ -285,18 +287,25 @@ test('force login gate uses embedded auth window bridge and cancels when user cl
 
         window.__embedded = { opened: [], closed: 0, startEmbedded: 0, startExternal: 0, cancelled: 0 }
         let onClosedCb = null
+        let resolveOpen = null
         window.__WORKOPC_AUTH_WINDOW__ = {
-          open: async url => { window.__embedded.opened.push(url) },
+          open: async url => {
+            window.__embedded.opened.push(url)
+            await new Promise(resolve => { resolveOpen = resolve })
+          },
           close: async () => { window.__embedded.closed += 1 },
           onClosed: cb => { onClosedCb = cb; return () => { onClosedCb = null } },
         }
+        window.__resolveOpen = () => { resolveOpen?.(); resolveOpen = null }
         window.__simulateUserCloseAuthWindow = () => { onClosedCb?.() }
         let listener = null
+        let resolveAuthorize = null
         let current = {
           requireLogin: true,
           signedIn: false,
           authStatus: 'signed_out',
           loginInProgress: false,
+          opcConfig: { platformBaseUrl: 'https://aiwork.benlai.com' },
           context: null,
         }
         const api = {
@@ -317,6 +326,9 @@ test('force login gate uses embedded auth window bridge and cancels when user cl
           },
           startLoginEmbedded: async () => {
             window.__embedded.startEmbedded += 1
+            current = { ...current, loginInProgress: true, loginAuthorizeUrl: undefined }
+            listener?.(current)
+            await new Promise(resolve => { resolveAuthorize = resolve })
             current = { ...current, loginInProgress: true, loginAuthorizeUrl: 'https://aiwork.benlai.com/wecom/login' }
             listener?.(current)
             return JSON.stringify({ authorizeUrl: 'https://aiwork.benlai.com/wecom/login' })
@@ -327,6 +339,7 @@ test('force login gate uses embedded auth window bridge and cancels when user cl
             listener?.(current)
           },
         }
+        window.__resolveAuthorize = () => { resolveAuthorize?.(); resolveAuthorize = null }
         window.__pushState = next => {
           current = next
           listener?.(next)
@@ -340,6 +353,7 @@ test('force login gate uses embedded auth window bridge and cancels when user cl
     },
     bundle: true,
     write: false,
+    loader: { '.png': 'dataurl', '.woff2': 'dataurl' },
   })
   const browser = await chromium.launch({
     executablePath,
@@ -350,8 +364,26 @@ test('force login gate uses embedded auth window bridge and cancels when user cl
     await page.setContent('<div id="root"><div id="overlay-slot"></div></div>')
     await page.addScriptTag({ content: result.outputFiles[0].text })
     await page.locator('.opc-force-login-gate[data-auth-status="signed_out"]').waitFor({ state: 'visible' })
-    await page.getByRole('button', { name: /企业微信|WeCom/ }).click()
+    assert.equal(await page.locator('.opc-force-login-card img').count(), 1)
+    assert.match(await page.locator('.opc-force-login-card').innerText(), /登录 WorkOPC|Sign in to WorkOPC/)
+    assert.match(await page.locator('.opc-force-login-card').innerText(), /使用企业微信账号登录工作区|Sign in to your workspace with WeCom/)
+    assert.doesNotMatch(await page.locator('.opc-force-login-card').innerText(), /当前平台网关|Platform Gateway/)
+    assert.ok(await page.getByRole('button', { name: /修改平台网关|Change Platform Gateway/ }).isVisible())
+
+    await page.getByRole('button', { name: /企业微信登录|Sign in with WeCom/ }).click()
+    await page.waitForFunction(() => window.__embedded.startEmbedded === 1)
+    await page.waitForTimeout(50)
+    assert.equal(await page.getByText(/等待浏览器完成授权|Waiting for Browser Authorization|重新打开授权页|Reopen Auth Page|取消登录|Cancel/).count(), 0)
+    const openingBtn = page.getByRole('button', { name: /正在打开企业微信|Opening WeCom/ })
+    assert.ok(await openingBtn.isVisible())
+    assert.equal(await openingBtn.isDisabled(), true)
+
+    await page.evaluate(() => window.__resolveAuthorize())
     await page.waitForFunction(() => window.__embedded.opened.length === 1)
+    await page.waitForTimeout(50)
+    assert.equal(await page.getByText(/等待浏览器完成授权|Waiting for Browser Authorization|重新打开授权页|Reopen Auth Page|取消登录|Cancel/).count(), 0)
+    assert.ok(await page.getByRole('button', { name: /正在打开企业微信|Opening WeCom/ }).isDisabled())
+
     assert.deepEqual(await page.evaluate(() => ({
       opened: window.__embedded.opened,
       startEmbedded: window.__embedded.startEmbedded,
@@ -361,9 +393,13 @@ test('force login gate uses embedded auth window bridge and cancels when user cl
       startEmbedded: 1,
       startExternal: 0,
     })
+
+    await page.evaluate(() => window.__resolveOpen())
     await page.evaluate(() => window.__simulateUserCloseAuthWindow())
     await page.waitForFunction(() => window.__embedded.cancelled === 1)
-    await page.getByRole('button', { name: /企业微信|WeCom/ }).waitFor({ state: 'visible' })
+    const idleBtn = page.getByRole('button', { name: /企业微信登录|Sign in with WeCom/ })
+    await idleBtn.waitFor({ state: 'visible' })
+    assert.equal(await idleBtn.isDisabled(), false)
   } finally {
     await browser.close()
   }

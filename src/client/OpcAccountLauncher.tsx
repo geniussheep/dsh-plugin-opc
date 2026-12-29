@@ -265,7 +265,7 @@ export function OpcAccountLauncher({ api, wide, settingsShortcut, openSettings }
     }
   }
 
-  const showModal = auth.loginInProgress || localError !== null
+  const showModal = (!getEmbeddedAuthWindow() && auth.loginInProgress) || localError !== null
 
   return (
     <div className="opc-launcher-root">

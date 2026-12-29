@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import type { AuthState, OpcApi, Resource } from './api.ts'
+import { getEmbeddedAuthWindow, startEnterpriseLogin } from './auth-window.ts'
 import { AppsPanel } from './AppsPanel.tsx'
 import { AppIcon } from './AppIcon.tsx'
 import type { PrepareAnalysisNavigation } from './app-analysis-navigation.tsx'
@@ -1375,7 +1376,7 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
     ) : !state.signedIn || !context ? (
       <div className="opc-auth-viewport">
         <div className="opc-auth-card">
-          {state.loginInProgress ? (
+          {!getEmbeddedAuthWindow() && state.loginInProgress ? (
             <>
               <div className="opc-auth-body">
                 <div className="opc-auth-pulse" aria-hidden="true">
@@ -1423,8 +1424,8 @@ export function Panel({ api, sessionId, requestedPage, requestedKnowledge, navig
                 <button
                   type="button"
                   className="opc-auth-btn-primary"
-                  disabled={busy}
-                  onClick={action(async () => { setDismissedLoginErr(''); await api.startLogin() })}
+                  disabled={busy || (Boolean(getEmbeddedAuthWindow()) && state.loginInProgress)}
+                  onClick={action(async () => { setDismissedLoginErr(''); await startEnterpriseLogin(api) })}
                 >
                   <AppIcon name="external" size={16} />
                   <span>{t("panel.wecomSsoLogin")}</span>
