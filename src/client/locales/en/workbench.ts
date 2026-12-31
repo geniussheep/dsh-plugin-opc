@@ -20,12 +20,8 @@ export const workbench = {
   "workbench.featureGuides": "Feature Guides",
   "workbench.frequentlyAskedQuestions": "Frequently Asked Questions",
   "workbench.opcPluginUpdateAvailable": "OPC Plugin Update Available",
-  "workbench.currentV": "Current v{ver}",
-  "workbench.latestV": "Latest v{ver}",
-  "workbench.aNewVersionIsPublishedOn": "A new version is published on npm. Update from the plugin details page for the latest fixes and features.",
+  "workbench.updateToV": "Update to v{ver}",
   "workbench.openPluginsDshPluginOpcOn": "Open Plugins -> dsh-plugin-opc on the left to update.",
-  "workbench.later": "Later",
-  "workbench.update": "Update",
   "workbench.openingOpcWorkbench": "Opening Benlai Workbench…",
   "workbench.knowledgeBasesSkillsMcpAndApps": "Knowledge Bases, Skills, MCP & Apps",
 

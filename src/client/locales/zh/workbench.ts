@@ -18,12 +18,8 @@ export const workbench = {
   "workbench.featureGuides": "功能使用指南",
   "workbench.frequentlyAskedQuestions": "高频问题排查",
   "workbench.opcPluginUpdateAvailable": "发现 OPC 插件新版本",
-  "workbench.currentV": "当前 v{ver}",
-  "workbench.latestV": "最新 v{ver}",
-  "workbench.aNewVersionIsPublishedOn": "新版本已发布到 npm，建议前往插件详情页更新，以获取最新功能与问题修复。",
+  "workbench.updateToV": "可更新至 v{ver}",
   "workbench.openPluginsDshPluginOpcOn": "请在左侧「插件」列表中找到 dsh-plugin-opc 进入详情页更新。",
-  "workbench.later": "稍后再说",
-  "workbench.update": "去更新",
   "workbench.openingOpcWorkbench": "正在打开本来工作台…",
   "workbench.knowledgeBasesSkillsMcpAndApps": "知识库、技能、MCP 与应用",
 

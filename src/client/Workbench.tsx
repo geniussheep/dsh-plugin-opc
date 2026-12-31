@@ -306,8 +306,6 @@ const FAQ_ITEMS: readonly { qKey: MessageKey; aKey: MessageKey }[] = [
 
 type UpdateInfo = { currentVersion: string; latestVersion: string; hasUpdate: boolean }
 
-let dismissedUpdateVersion = ''
-
 export function WorkbenchHome({ onSelect, api, visible = true, onOpenPluginDetail }: {
   onSelect: (kind: ModuleKind) => void
   api?: OpcApi
@@ -339,13 +337,16 @@ export function WorkbenchHome({ onSelect, api, visible = true, onOpenPluginDetai
     void api.checkPluginUpdate().then(raw => {
       if (cancelled) return
       const parsed = JSON.parse(raw) as Partial<UpdateInfo>
-      if (parsed.hasUpdate && parsed.latestVersion && parsed.latestVersion !== dismissedUpdateVersion) {
+      if (parsed.hasUpdate && parsed.latestVersion) {
         setUpdateFallback(false)
         setUpdateInfo({
           currentVersion: parsed.currentVersion || PLUGIN_VERSION,
           latestVersion: parsed.latestVersion,
           hasUpdate: true,
         })
+      } else {
+        setUpdateFallback(false)
+        setUpdateInfo(null)
       }
     }).catch(() => {})
     return () => { cancelled = true }
@@ -369,28 +370,19 @@ export function WorkbenchHome({ onSelect, api, visible = true, onOpenPluginDetai
   }, [api, guideOpen, guideTab, modalModule, images])
 
   useEffect(() => {
-    if (!modalModule && !lightbox && !updateInfo) return
+    if (!modalModule && !lightbox) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       if (lightbox) setLightbox(null)
       else if (modalModule) setModalModule(null)
-      else if (updateInfo) {
-        dismissedUpdateVersion = updateInfo.latestVersion
-        setUpdateInfo(null)
-      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [modalModule, lightbox, updateInfo])
-
-  const dismissUpdateModal = () => {
-    if (updateInfo) dismissedUpdateVersion = updateInfo.latestVersion
-    setUpdateInfo(null)
-  }
+  }, [modalModule, lightbox])
 
   const goToPluginUpdate = () => {
     if (onOpenPluginDetail?.()) {
-      setUpdateInfo(null)
+      setUpdateFallback(false)
       return
     }
     setUpdateFallback(true)
@@ -478,8 +470,25 @@ export function WorkbenchHome({ onSelect, api, visible = true, onOpenPluginDetai
           <div className="opc-home-intro-title-row">
             <h2 id={heading}>{workbenchName}</h2>
             {PLUGIN_VERSION && <span className="opc-home-version">v{PLUGIN_VERSION}</span>}
+            {updateInfo && (
+              <button
+                type="button"
+                className="opc-home-update-badge"
+                title={t("workbench.opcPluginUpdateAvailable")}
+                onClick={goToPluginUpdate}
+              >
+                <span className="opc-home-update-dot" aria-hidden="true" />
+                <span>{t("workbench.updateToV", { ver: updateInfo.latestVersion })}</span>
+                <AppIcon name="chevronRight" size={12} />
+              </button>
+            )}
           </div>
           <p>{t("workbench.chooseAModuleBelowToManage")}</p>
+          {updateFallback && (
+            <p className="opc-update-fallback" role="status">
+              {t("workbench.openPluginsDshPluginOpcOn")}
+            </p>
+          )}
         </div>
       </div>
 
@@ -621,34 +630,6 @@ export function WorkbenchHome({ onSelect, api, visible = true, onOpenPluginDetai
             <div className="opc-guide-lightbox-bar">
               <span>{lightbox.cap}</span>
               <button type="button" onClick={() => setLightbox(null)}>{t("common.close")}</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {updateInfo && (
-        <div className="opc-guide-modal-backdrop" role="dialog" aria-modal="true" onClick={e => { if (e.target === e.currentTarget) dismissUpdateModal() }}>
-          <div className="opc-update-modal">
-            <div className="opc-guide-modal-head">
-              <strong>{t("workbench.opcPluginUpdateAvailable")}</strong>
-              <button type="button" className="opc-guide-modal-close" aria-label={t("common.close")} onClick={dismissUpdateModal}>✕</button>
-            </div>
-            <div className="opc-update-versions">
-              {updateInfo.currentVersion && <span className="opc-update-ver-curr">{t("workbench.currentV", { ver: updateInfo.currentVersion })}</span>}
-              <span aria-hidden="true">→</span>
-              <span className="opc-update-ver-next">{t("workbench.latestV", { ver: updateInfo.latestVersion })}</span>
-            </div>
-            <p className="opc-update-desc">
-              {t("workbench.aNewVersionIsPublishedOn")}
-            </p>
-            {updateFallback && (
-              <p className="opc-update-fallback" role="status">
-                {t("workbench.openPluginsDshPluginOpcOn")}
-              </p>
-            )}
-            <div className="opc-update-actions">
-              <button type="button" className="opc-update-btn-secondary" onClick={dismissUpdateModal}>{t("workbench.later")}</button>
-              <button type="button" className="opc-update-btn-primary" onClick={goToPluginUpdate}>{t("workbench.update")}</button>
             </div>
           </div>
         </div>
